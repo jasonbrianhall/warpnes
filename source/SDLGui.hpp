@@ -63,6 +63,15 @@ public:
     virtual void setZapperSetting(int) {}
     virtual bool zapperActive() { return false; }
 
+    // Game Genie codes for the loaded game (kept in <rom>.gg)
+    virtual size_t ggCount() { return 0; }
+    virtual std::string ggCode(size_t) { return ""; }
+    virtual bool ggEnabled(size_t) { return false; }
+    virtual bool ggAdd(const std::string&) { return false; }  // false: not a valid code
+    virtual void ggToggle(size_t) {}
+    virtual void ggRemove(size_t) {}
+    virtual void ggClear() {}
+
     virtual std::string gameDirectory() = 0; // where the game browser starts
     virtual void setGameDirectory(const std::string& dir) = 0;
 };
@@ -80,6 +89,7 @@ public:
     void open();
     void close();
     void openGameBrowser();
+    void openGameGenie();
     void showMessage(const std::string& title, const std::string& text);
 
     // Something to draw over the picture this frame (menus, or just the

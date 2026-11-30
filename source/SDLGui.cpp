@@ -976,7 +976,7 @@ private:
 class AboutDialog : public GuiDialog
 {
 public:
-    AboutDialog(Gui& g) : GuiDialog(g, "About WarpNES", 232, 170) {}
+    AboutDialog(Gui& g) : GuiDialog(g, "About WarpNES", 232, 180) {}
     void draw(uint32_t) override
     {
         place();
@@ -988,6 +988,7 @@ public:
             "Ctrl+O      Load game",
             "Ctrl+R      Reset",
             "Ctrl+P      Pause",
+            "Ctrl+G      Game Genie codes",
             "F5-F8       Save state 1-4",
             "Shift+F5-F8 Load state 1-4",
 #ifndef __DJGPP__
@@ -1016,6 +1017,116 @@ private:
     Button ok;
 };
 
+// --- Game Genie codes: type a code (6 or 8 letters), Enter adds it; click a
+// code (or Space) to switch it on and off
+class GameGenieDialog : public GuiDialog
+{
+public:
+    GameGenieDialog(Gui& g) : GuiDialog(g, "Game Genie Codes", 200, 172) {}
+    void draw(uint32_t now) override
+    {
+        place();
+        window(x, y, w, h, title);
+        GuiHost& host = gui.host;
+        int n = (int)host.ggCount();
+        if (sel >= n) sel = n - 1;
+
+        text(x + 6, y + 16, "Code:", C_TEXT);
+        int ex = x + 40, ey = y + 14, ew = 70;
+        fill(ex, ey, ew, 12, C_WHITE);
+        bevel(ex, ey, ew, 12, false);
+        bool blink = (now / 400) % 2;
+        text(ex + 3, ey + 2, entry + (blink ? "_" : ""), C_TEXT);
+        add.set(x + 116, ey - 1, 40, "Add");
+        add.draw(add.hit(mx(), my()));
+        if (!msg.empty()) text(x + 6, y + 30, fitText(msg, w - 12), msgError ? C_ACCENT : C_DIR);
+
+        // list
+        lx = x + 6; ly = y + 42; lw = w - 12;
+        fill(lx, ly, lw, ROWS * LINE_H + 4, C_WHITE);
+        bevel(lx, ly, lw, ROWS * LINE_H + 4, false);
+        if (n == 0) text(lx + 4, ly + 3, "No codes", C_GRAY);
+        if (sel >= 0 && sel < scroll) scroll = sel;
+        if (sel >= scroll + ROWS) scroll = sel - ROWS + 1;
+        for (int i = scroll; i < n && i < scroll + ROWS; i++) {
+            int ry = ly + 2 + (i - scroll) * LINE_H;
+            uint16_t col = C_TEXT;
+            if (i == sel) { fill(lx + 2, ry, lw - 4, LINE_H, C_TITLE); col = C_WHITE; }
+            text(lx + 4, ry + 1, std::string(host.ggEnabled(i) ? "[x] " : "[ ] ") + host.ggCode(i), col);
+        }
+
+        int by = y + h - 17;
+        remove.set(x + 6, by, 56, "Remove");
+        clear.set(x + 68, by, 56, "Clear");
+        done.set(x + w - 62, by, 56, "Close");
+        remove.draw(remove.hit(mx(), my()));
+        clear.draw(clear.hit(mx(), my()));
+        done.draw(done.hit(mx(), my()));
+    }
+    DialogResult handle(const GuiEvent& e, uint32_t) override
+    {
+        GuiHost& host = gui.host;
+        int n = (int)host.ggCount();
+        if (e.type == GuiEvent::KeyDown) {
+            int sc = e.scancode;
+            if (sc == SDL_SCANCODE_ESCAPE) return DialogResult::Close;
+            if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) {
+                if (entry.size() < 8) entry += (char)('A' + (sc - SDL_SCANCODE_A));
+            } else if (sc == SDL_SCANCODE_BACKSPACE) {
+                if (!entry.empty()) entry.pop_back();
+            } else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) {
+                addEntry();
+            } else if (sc == SDL_SCANCODE_UP) {
+                if (sel > 0) sel--;
+            } else if (sc == SDL_SCANCODE_DOWN) {
+                if (sel < n - 1) sel++;
+            } else if (sc == SDL_SCANCODE_SPACE) {
+                if (sel >= 0 && sel < n) host.ggToggle(sel);
+            } else if (sc == SDL_SCANCODE_DELETE) {
+                if (sel >= 0 && sel < n) host.ggRemove(sel);
+            }
+            return DialogResult::Keep;
+        }
+        if (e.type == GuiEvent::MouseWheel) {
+            scroll = std::max(0, std::min(scroll - e.wheel, n - ROWS));
+            return DialogResult::Keep;
+        }
+        if (e.type != GuiEvent::MouseDown || e.button != 1) return DialogResult::Keep;
+        if (add.hit(e.x, e.y)) addEntry();
+        else if (done.hit(e.x, e.y)) return DialogResult::Close;
+        else if (remove.hit(e.x, e.y)) { if (sel >= 0 && sel < n) host.ggRemove(sel); }
+        else if (clear.hit(e.x, e.y)) { host.ggClear(); sel = -1; scroll = 0; msg = "All codes removed"; msgError = false; }
+        else if (inside(e.x, e.y, lx, ly + 2, lw, ROWS * LINE_H)) {
+            int i = scroll + (e.y - ly - 2) / LINE_H;
+            if (i < n) {
+                if (i == sel || e.x < lx + 4 + 3 * CHAR_W) host.ggToggle(i);   // checkbox, or second click
+                sel = i;
+            }
+        }
+        return DialogResult::Keep;
+    }
+
+private:
+    static const int ROWS = 9;
+    std::string entry, msg;
+    bool msgError = false;
+    int sel = -1, scroll = 0, lx = 0, ly = 0, lw = 0;
+    Button add, remove, clear, done;
+
+    void addEntry()
+    {
+        if (entry.empty()) return;
+        if (entry.size() != 6 && entry.size() != 8) { msg = "Codes are 6 or 8 letters"; msgError = true; return; }
+        if (gui.host.ggAdd(entry)) {
+            msg = "Added " + entry; msgError = false;
+            sel = (int)gui.host.ggCount() - 1;
+            entry.clear();
+        } else {
+            msg = "Not a valid code: " + entry; msgError = true;
+        }
+    }
+};
+
 // ---------------------------------------------------------------- menus
 enum MenuId {
     M_LOAD = 1, M_EXIT,
@@ -1024,6 +1135,7 @@ enum MenuId {
     M_LOAD1, M_LOAD2, M_LOAD3, M_LOAD4,
     M_VIDEO, M_SCALE, M_SMOOTH, M_FILTER,
     M_INPUT1, M_INPUT2, M_ZAPPER,
+    M_GAMEGENIE,
     M_ABOUT
 };
 
@@ -1040,7 +1152,9 @@ static const std::vector<Menu>& menus()
                     { "Save State 3", "F7", M_SAVE3 }, { "Save State 4", "F8", M_SAVE4 },
                     { nullptr, nullptr, 0 },
                     { "Load State 1", "Sh+F5", M_LOAD1 }, { "Load State 2", "Sh+F6", M_LOAD2 },
-                    { "Load State 3", "Sh+F7", M_LOAD3 }, { "Load State 4", "Sh+F8", M_LOAD4 } } },
+                    { "Load State 3", "Sh+F7", M_LOAD3 }, { "Load State 4", "Sh+F8", M_LOAD4 },
+                    { nullptr, nullptr, 0 },
+                    { "Game Genie...", "Ctrl+G", M_GAMEGENIE } } },
 #ifdef __DJGPP__
         { "Video", { { "Display Mode...", "", M_VIDEO } } },
 #else
@@ -1058,7 +1172,7 @@ static const std::vector<Menu>& menus()
     return m;
 }
 
-static bool needsGame(int id) { return id >= M_RESET && id <= M_LOAD4; }
+static bool needsGame(int id) { return (id >= M_RESET && id <= M_LOAD4) || id == M_GAMEGENIE; }
 
 // Right-hand column of a menu item: its key, or for the Zapper its setting
 static const char* itemKeys(const MenuItem& it, GuiHost& host)
@@ -1107,6 +1221,12 @@ void Gui::openGameBrowser()
 {
     open();
     dialog.reset(new FileDialog(*this));
+}
+
+void Gui::openGameGenie()
+{
+    open();
+    dialog.reset(new GameGenieDialog(*this));
 }
 
 void Gui::showMessage(const std::string& title, const std::string& text)
@@ -1243,6 +1363,7 @@ void Gui::runMenuItem(int menu, int item)
         case M_INPUT1: dialog.reset(new InputDialog(*this, 0)); break;
         case M_INPUT2: dialog.reset(new InputDialog(*this, 1)); break;
         case M_ABOUT: dialog.reset(new AboutDialog(*this)); break;
+        case M_GAMEGENIE: dialog.reset(new GameGenieDialog(*this)); break;
         case M_SCALE: case M_SMOOTH: case M_FILTER:
             // next choice; the menu stays open to show it
             host.cycleVideoOption(it.id - M_SCALE);

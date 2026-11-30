@@ -24,6 +24,7 @@
 #include "Constants.hpp"
 #include "SDLCacheScaling.hpp"
 #include "SDLGui.hpp"
+#include "Emulation/GameGenie.hpp"
 #include "SDLInput.hpp"
 #ifndef __DJGPP__
 #include "XBRZScaler.hpp"
@@ -42,6 +43,7 @@ static SDL_Renderer* renderer;
 static SDL_Texture* texture;
 static SDL_Texture* scanlineTexture;
 static WarpNES* smbEngine = nullptr;     // the running game (null: none loaded)
+static GameGenie* gameGenie = nullptr;   // its Game Genie codes
 static uint32_t renderBuffer[RENDER_WIDTH * RENDER_HEIGHT];
 static uint16_t renderBuffer16[RENDER_WIDTH * RENDER_HEIGHT];
 static uint16_t guiBuffer16[RENDER_WIDTH * RENDER_HEIGHT];   // picture + GUI
@@ -230,8 +232,13 @@ public:
         SDL_LockAudio();
         WarpNES* old = smbEngine;
         smbEngine = engine;
+        GameGenie* oldGG = gameGenie;
+        gameGenie = new GameGenie(engine);
         SDL_UnlockAudio();
+        delete oldGG;   // before its emulator
         delete old;
+        if (gameGenie->loadCodesFromFile(ggFile()))
+            printf("Loaded %zu Game Genie codes\n", gameGenie->getEnabledCodeCount());
         paused = false;
         zapperLightGunGame = isLightGunGame(path);
         engine->enableZapper(zapperWanted());
@@ -244,6 +251,22 @@ public:
         return true;
     }
     bool gameLoaded() const override { return smbEngine != nullptr; }
+
+    // Game Genie: every change is saved to <rom>.gg (loaded with the game)
+    static std::string ggFile() { return smbEngine->getROMBaseName() + ".gg"; }
+    void ggSave() { if (gameGenie && smbEngine) gameGenie->saveCodesToFile(ggFile()); }
+    size_t ggCount() override { return gameGenie ? gameGenie->getCodeCount() : 0; }
+    std::string ggCode(size_t i) override { return gameGenie ? gameGenie->getCodeInfo(i).code : ""; }
+    bool ggEnabled(size_t i) override { return gameGenie && gameGenie->isCodeEnabled(i); }
+    bool ggAdd(const std::string& code) override
+    {
+        if (!gameGenie || !gameGenie->addCode(code)) return false;
+        ggSave();
+        return true;
+    }
+    void ggToggle(size_t i) override { if (gameGenie && gameGenie->toggleCode(i)) ggSave(); }
+    void ggRemove(size_t i) override { if (gameGenie && gameGenie->removeCodeByIndex(i)) ggSave(); }
+    void ggClear() override { if (gameGenie) { gameGenie->clearAllCodes(); ggSave(); } }
     void resetGame() override { if (smbEngine) smbEngine->reset(); }
     void saveState(int slot) override;
     bool loadState(int slot) override;
@@ -479,6 +502,8 @@ static bool initialize()
 static void shutdown()
 {
     SDL_CloseAudio();
+    delete gameGenie;   // puts the ROM back first
+    gameGenie = nullptr;
     delete smbEngine;   // saves battery RAM
     smbEngine = nullptr;
 
@@ -594,6 +619,7 @@ static void hotkey(int sc, bool ctrl, bool shift)
     if (ctrl && sc == SDL_SCANCODE_O) { gui.openGameBrowser(); return; }
     if (ctrl && sc == SDL_SCANCODE_R) { host.resetGame(); return; }
     if (ctrl && sc == SDL_SCANCODE_P) { paused = !paused; return; }
+    if (ctrl && sc == SDL_SCANCODE_G) { if (smbEngine) gui.openGameGenie(); return; }
     if (sc >= SDL_SCANCODE_F5 && sc <= SDL_SCANCODE_F8) {
         int slot = sc - SDL_SCANCODE_F5 + 1;
         if (shift) host.loadState(slot); else host.saveState(slot);
