@@ -245,19 +245,8 @@ public:
     }
     bool gameLoaded() const override { return smbEngine != nullptr; }
     void resetGame() override { if (smbEngine) smbEngine->reset(); }
-    void saveState(int slot) override
-    {
-        if (!smbEngine) return;
-        smbEngine->saveState("save" + std::to_string(slot));
-        printf("State %d saved\n", slot);
-    }
-    bool loadState(int slot) override
-    {
-        if (!smbEngine) return false;
-        bool ok = smbEngine->loadState("save" + std::to_string(slot));
-        printf(ok ? "State %d loaded\n" : "Failed to load state %d\n", slot);
-        return ok;
-    }
+    void saveState(int slot) override;
+    bool loadState(int slot) override;
     void quit() override { running = false; }
 
 #ifndef __DJGPP__
@@ -355,6 +344,27 @@ public:
 
 static FrontendHost host;
 static Gui gui(host);
+
+// Save/load state, with an on-screen notice (the Gui is declared after the
+// host, so these live out here)
+void FrontendHost::saveState(int slot)
+{
+    if (!smbEngine) { gui.showToast("No game loaded", Gui::TOAST_ERROR, SDL_GetTicks()); return; }
+    smbEngine->saveState("save" + std::to_string(slot));
+    printf("State %d saved\n", slot);
+    gui.showToast("State " + std::to_string(slot) + " saved", Gui::TOAST_SAVE, SDL_GetTicks());
+}
+
+bool FrontendHost::loadState(int slot)
+{
+    if (!smbEngine) { gui.showToast("No game loaded", Gui::TOAST_ERROR, SDL_GetTicks()); return false; }
+    bool ok = smbEngine->loadState("save" + std::to_string(slot));
+    printf(ok ? "State %d loaded\n" : "Failed to load state %d\n", slot);
+    gui.showToast(ok ? "State " + std::to_string(slot) + " loaded"
+                     : "No save in slot " + std::to_string(slot),
+                  ok ? Gui::TOAST_LOAD : Gui::TOAST_ERROR, SDL_GetTicks());
+    return ok;
+}
 
 /**
  * Initialize libraries for use.

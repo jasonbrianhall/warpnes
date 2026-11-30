@@ -1117,7 +1117,62 @@ void Gui::showMessage(const std::string& title, const std::string& text)
 
 bool Gui::visible(uint32_t now) const
 {
-    return barOpen || dialog || pendingMessage || pausedLabel || (mouseSeen && now - lastMouseMove < 2500);
+    return barOpen || dialog || pendingMessage || pausedLabel || toastShowing(now) ||
+           (mouseSeen && now - lastMouseMove < 2500);
+}
+
+// ---- Save/load state notice
+
+static const uint32_t TOAST_MS = 2000;   // how long it stays up
+static const uint32_t TOAST_SLIDE_MS = 150;
+
+void Gui::showToast(const std::string& text, ToastKind kind, uint32_t now)
+{
+    toastText = text;
+    toastKind = kind;
+    toastStart = now;
+    toastOn = true;
+}
+
+bool Gui::toastShowing(uint32_t now) const
+{
+    return toastOn && now - toastStart < TOAST_MS;
+}
+
+// 9x9 icons: floppy disk (save), arrow out of a tray (load), X (error)
+static const char* const toastIcons[3][9] = {
+    { "#######..", "#.###.#.#", "#.###.#.#", "#.....#.#", "#########",
+      "#.......#", "#.#####.#", "#.......#", "#########" },
+    { "....#....", "...###...", "..#####..", "....#....", "....#....",
+      "#...#...#", "#.......#", "#.......#", "#########" },
+    { "#.......#", ".#.....#.", "..#...#..", "...#.#...", "....#....",
+      "...#.#...", "..#...#..", ".#.....#.", "#.......#" },
+};
+
+void Gui::drawToast(uint32_t now)
+{
+    uint32_t age = now - toastStart;
+    static const uint16_t colors[3] = { rgb(0, 112, 40), rgb(0, 72, 160), C_ACCENT };
+    uint16_t bg = colors[toastKind];
+
+    int tw = textWidth(toastText);
+    int w = tw + 9 + 3 * 4, h = 18;
+    int x = (width - w) / 2;
+    int y = top + (barOpen || (mouseSeen && now - lastMouseMove < 2500) ? BAR_H : 0) + 6;
+    if (age < TOAST_SLIDE_MS) y -= (int)((TOAST_SLIDE_MS - age) * (h + 6) / TOAST_SLIDE_MS);
+
+    fill(x, y, w, h, bg);
+    bevel(x, y, w, h, true);
+
+    const char* const* icon = toastIcons[toastKind];
+    for (int r = 0; r < 9; r++)
+        for (int c = 0; c < 9; c++)
+            if (icon[r][c] == '#') pset(x + 4 + c, y + 3 + r, C_WHITE);
+    text(x + 4 + 9 + 4, y + 4, toastText, C_WHITE);
+
+    // Time bar: shrinks to nothing as the notice expires
+    int barW = (w - 6) - (int)((uint64_t)(w - 6) * std::min(age, TOAST_MS) / TOAST_MS);
+    hline(x + 3, y + h - 4, barW, C_WHITE);
 }
 
 void Gui::menuBox(int menu, int& x, int& y, int& w, int& h) const
@@ -1383,6 +1438,9 @@ void Gui::draw(uint16_t* pixels, int w, int h, int y0, int y1, uint32_t now, int
         fill(lx, ly, lw, 12, C_TITLE);
         text(lx + 4, ly + 2, "PAUSED", C_WHITE);
     }
+
+    if (toastShowing(now)) drawToast(now);
+    else toastOn = false;
 
     if (barOpen || recentMouse) drawCursor(mouseX, mouseY);
 }

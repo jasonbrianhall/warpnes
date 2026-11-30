@@ -98,6 +98,11 @@ public:
     // "Paused" label while the game is paused with the menus closed
     void setPausedLabel(bool on) { pausedLabel = on; }
 
+    // Short on-screen notice for save/load state ("State 1 saved"), shown
+    // for a couple of seconds with an icon and a shrinking time bar
+    enum ToastKind { TOAST_SAVE, TOAST_LOAD, TOAST_ERROR };
+    void showToast(const std::string& text, ToastKind kind, uint32_t nowMs);
+
     // Zapper in use: the mouse aims, so moving it doesn't bring up the menu
     // bar and the left button is the trigger (right click still opens the
     // menus)
@@ -122,6 +127,12 @@ private:
     bool mouseSeen = false;
     bool pausedLabel = false;
     bool zapperMode = false;
+    std::string toastText;
+    ToastKind toastKind = TOAST_SAVE;
+    uint32_t toastStart = 0;
+    bool toastOn = false;
+    bool toastShowing(uint32_t nowMs) const;
+    void drawToast(uint32_t nowMs);
     int top = 0, bottom = 240;  // visible lines
     int width = 256;
 };

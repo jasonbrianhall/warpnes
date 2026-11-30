@@ -82,6 +82,8 @@ private:
     GtkWidget* view;          // NesView: draws the current frame texture
     GtkWidget* menubar;
     GtkWidget* status_label;
+    GtkWidget* osd_label;     // save/load notice over the picture
+    guint osd_timeout_id;
 
     // Frame data
     uint16_t* nes_framebuffer;    // Raw NES data (RGB565)
@@ -178,6 +180,8 @@ private:
     void update_controller_state();
     void toggle_fullscreen();
     void handle_save_state_key(guint keyval, bool shift);
+    void show_osd(const char* text, const char* css_class);
+    static gboolean hide_osd_cb(gpointer user_data);
 
     // Actions (menu items)
     static void action_open(GSimpleAction*, GVariant*, gpointer user_data);

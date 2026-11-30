@@ -126,6 +126,7 @@ const int GTKMainWindow::NUM_PRESET_RESOLUTIONS = sizeof(PRESET_RESOLUTIONS) / s
 GTKMainWindow::GTKMainWindow()
     : app(nullptr), gameGenie(nullptr),
       window(nullptr), main_vbox(nullptr), view(nullptr), menubar(nullptr), status_label(nullptr),
+      osd_label(nullptr), osd_timeout_id(0),
       nes_framebuffer(nullptr), rgba_framebuffer(nullptr), frame_texture(nullptr),
       texture_width(256), texture_height(240),
       current_resolution_index(0), custom_width(800), custom_height(600),
@@ -159,6 +160,7 @@ GTKMainWindow::GTKMainWindow()
 }
 
 GTKMainWindow::~GTKMainWindow() {
+    if (osd_timeout_id) g_source_remove(osd_timeout_id);
     shutdown();
     if (frame_texture) g_object_unref(frame_texture);
     if (prescaled_texture) g_object_unref(prescaled_texture);
@@ -375,7 +377,38 @@ void GTKMainWindow::create_widgets() {
     gtk_widget_set_size_request(view, 256, 240);
     gtk_widget_set_hexpand(view, TRUE);
     gtk_widget_set_vexpand(view, TRUE);
-    gtk_box_append(GTK_BOX(main_vbox), view);
+    // The picture, with the save/load notice floating over its top edge
+    GtkWidget* view_overlay = gtk_overlay_new();
+    gtk_widget_set_hexpand(view_overlay, TRUE);
+    gtk_widget_set_vexpand(view_overlay, TRUE);
+    gtk_overlay_set_child(GTK_OVERLAY(view_overlay), view);
+
+    osd_label = gtk_label_new("");
+    gtk_widget_set_halign(osd_label, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(osd_label, GTK_ALIGN_START);
+    gtk_widget_set_margin_top(osd_label, 16);
+    gtk_widget_set_can_target(osd_label, FALSE);
+    gtk_widget_add_css_class(osd_label, "warpnes-osd");
+    gtk_widget_set_visible(osd_label, FALSE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(view_overlay), osd_label);
+    gtk_box_append(GTK_BOX(main_vbox), view_overlay);
+
+    GtkCssProvider* css = gtk_css_provider_new();
+    static const char* osd_css =
+        ".warpnes-osd { color: white; font-weight: bold; font-size: 15px;"
+        "  padding: 8px 18px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.35);"
+        "  box-shadow: 0 2px 8px rgba(0,0,0,0.5); }"
+        ".warpnes-osd.save  { background-color: rgba(0, 120, 45, 0.88); }"
+        ".warpnes-osd.load  { background-color: rgba(0, 80, 170, 0.88); }"
+        ".warpnes-osd.error { background-color: rgba(176, 0, 0, 0.88); }";
+#if GTK_CHECK_VERSION(4, 12, 0)
+    gtk_css_provider_load_from_string(css, osd_css);
+#else
+    gtk_css_provider_load_from_data(css, osd_css, -1);
+#endif
+    gtk_style_context_add_provider_for_display(gtk_widget_get_display(window),
+        GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(css);
 
     status_label = gtk_label_new("Ready");
     gtk_label_set_xalign(GTK_LABEL(status_label), 0.0f);
@@ -786,21 +819,44 @@ void GTKMainWindow::toggle_fullscreen() {
     }
 }
 
+// Save/load notice over the picture: shows for two seconds, then hides
+void GTKMainWindow::show_osd(const char* text, const char* css_class) {
+    if (!osd_label) return;
+    gtk_label_set_text(GTK_LABEL(osd_label), text);
+    const char* classes[] = {"warpnes-osd", css_class, nullptr};
+    gtk_widget_set_css_classes(osd_label, classes);
+    gtk_widget_set_visible(osd_label, TRUE);
+    if (osd_timeout_id) g_source_remove(osd_timeout_id);
+    osd_timeout_id = g_timeout_add(2000, hide_osd_cb, this);
+}
+
+gboolean GTKMainWindow::hide_osd_cb(gpointer user_data) {
+    GTKMainWindow* self = static_cast<GTKMainWindow*>(user_data);
+    self->osd_timeout_id = 0;
+    if (self->osd_label) gtk_widget_set_visible(self->osd_label, FALSE);
+    return G_SOURCE_REMOVE;
+}
+
 void GTKMainWindow::handle_save_state_key(guint keyval, bool shift) {
     if (!engine || engine->getROMBaseName().empty()) {
         set_status_message("No ROM loaded");
+        show_osd("\u26A0  No ROM loaded", "error");
         return;
     }
     int slot = (int)(keyval - GDK_KEY_F5) + 1;  // F5..F9 -> 1..5
     std::string filename = engine->getROMBaseName() + ".slot" + std::to_string(slot) + ".sav";
 
-    char msg[64];
+    char msg[64], osd[64];
     if (shift) {
         bool ok = engine->loadState(filename);
         snprintf(msg, sizeof(msg), ok ? "State %d loaded" : "Failed to load state %d", slot);
+        snprintf(osd, sizeof(osd), ok ? "\u25B6  State %d loaded" : "\u26A0  No save in slot %d", slot);
+        show_osd(osd, ok ? "load" : "error");
     } else {
         engine->saveState(filename);
         snprintf(msg, sizeof(msg), "State %d saved", slot);
+        snprintf(osd, sizeof(osd), "\U0001F4BE  State %d saved", slot);
+        show_osd(osd, "save");
     }
     set_status_message(msg);
 }
