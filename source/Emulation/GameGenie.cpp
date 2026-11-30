@@ -39,17 +39,24 @@ bool GameGenie::addCode(const std::string& code, const std::string& description)
             return existing.originalCode == code;
         });
 
+    GameGenieCode* stored;
     if (it != codes.end()) {
-        // Update existing code
+        // Update existing code: put the ROM back first, so the original
+        // value is captured again rather than the patched one
+        if (it->enabled) restoreCode(*it);
         *it = ggCode;
+        stored = &*it;
         std::cout << "Updated Game Genie code: " << code << " - " << description << std::endl;
     } else {
         // Add new code
         codes.push_back(ggCode);
+        stored = &codes.back();
         std::cout << "Added Game Genie code: " << code << " - " << description << std::endl;
     }
 
-    applyCode(ggCode);
+    // Apply through the stored copy: applyCode records the original ROM
+    // value in it, which disabling or removing the code needs to restore
+    applyCode(*stored);
     return true;
 }
 
