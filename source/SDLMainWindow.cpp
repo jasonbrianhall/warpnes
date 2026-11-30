@@ -393,6 +393,14 @@ bool FrontendHost::loadState(int slot)
 /**
  * Initialize libraries for use.
  */
+// MS-DOS: each startup step goes to the log first, so after a hang the
+// last line of WARPNES > LOG.TXT shows where it stopped
+#ifdef __DJGPP__
+#define STARTUP_STEP(name) printf("Startup: %s\n", name)
+#else
+#define STARTUP_STEP(name) ((void)0)
+#endif
+
 static bool initialize()
 {
     // Load the configuration
@@ -403,6 +411,7 @@ static bool initialize()
     if (zapperSetting < 0 || zapperSetting > 2) zapperSetting = 0;
 
     // Initialize SDL with joystick support
+    STARTUP_STEP("SDL_Init");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) < 0)
     {
         std::cout << "SDL_Init() failed during initialize(): " << SDL_GetError() << std::endl;
@@ -412,6 +421,7 @@ static bool initialize()
 #ifdef __DJGPP__
     // MS-DOS: the window is the whole screen, in a VESA or VGA mode; there is
     // no SDL renderer, the frame is put on the screen by DOSVideo.cpp.
+    STARTUP_STEP("video mode");
     std::string mode = settings.getString("video", "dos_mode", "");
     window = dos_create_window(APP_TITLE, mode.empty() ? nullptr : mode.c_str());
     if (window == nullptr)
@@ -460,6 +470,7 @@ static bool initialize()
     SDL_ShowCursor(SDL_DISABLE);
 #endif // !__DJGPP__
 
+    STARTUP_STEP("audio");
     if (Configuration::getAudioEnabled())
     {
         // Initialize audio
@@ -884,10 +895,14 @@ static void mainLoop()
 
 int main(int argc, char** argv)
 {
+#ifdef __DJGPP__
+    // First, before anything is printed (setvbuf after output is undefined)
+    setvbuf(stdout, NULL, _IONBF, 0); // WARPNES ROM.NES > LOG.TXT keeps everything, even after a crash
+    printf("WarpNES starting\n");
+#endif
     userDataDir();   // MS-DOS: remember the starting folder before the browser moves
     settingsFile = userDataPath("warpnes.ini");
 #ifdef __DJGPP__
-    setvbuf(stdout, NULL, _IONBF, 0); // WARPNES ROM.NES > LOG.TXT keeps everything, even after a crash
     // Long file names when DOS has them (Windows 9x, DOSLFN; SET LFN=N turns
     // them off); show short names as they are rather than lowercased
     _crt0_startup_flags |= _CRT0_FLAG_PRESERVE_FILENAME_CASE;
@@ -909,6 +924,7 @@ int main(int argc, char** argv)
         }
     }
 
+    STARTUP_STEP("main loop");
     mainLoop();
 
     shutdown();
