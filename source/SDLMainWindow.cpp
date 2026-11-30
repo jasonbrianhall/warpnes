@@ -16,6 +16,7 @@
 #include <SDL3/SDL_main.h>
 #include <crt0.h>
 #include "DOSVideo.hpp"
+#include "UserData.hpp"
 #endif
 
 #include "Emulation/WarpNES.hpp"
@@ -32,8 +33,8 @@
 
 // Settings of this front end (display mode, controls, game folder). Kept
 // apart from CONFIG_FILE_NAME, whose key codes belong to the Allegro build.
-// MS-DOS: next to WARPNES.EXE (the game browser changes folders); elsewhere
-// in the current folder, like CONFIG_FILE_NAME.
+// In the user's config folder (MS-DOS: the folder it was started from),
+// like CONFIG_FILE_NAME; see UserData.hpp.
 static std::string settingsFile = "warpnes.ini";
 #define SDL_SETTINGS_FILE settingsFile
 
@@ -253,7 +254,7 @@ public:
     bool gameLoaded() const override { return smbEngine != nullptr; }
 
     // Game Genie: every change is saved to <rom>.gg (loaded with the game)
-    static std::string ggFile() { return smbEngine->getROMBaseName() + ".gg"; }
+    static std::string ggFile() { return userDataPath(smbEngine->getROMBaseName() + ".gg"); }
     void ggSave() { if (gameGenie && smbEngine) gameGenie->saveCodesToFile(ggFile()); }
     size_t ggCount() override { return gameGenie ? gameGenie->getCodeCount() : 0; }
     std::string ggCode(size_t i) override { return gameGenie ? gameGenie->getCodeInfo(i).code : ""; }
@@ -395,7 +396,7 @@ bool FrontendHost::loadState(int slot)
 static bool initialize()
 {
     // Load the configuration
-    Configuration::initialize(CONFIG_FILE_NAME);
+    Configuration::initialize(userDataPath(CONFIG_FILE_NAME));
     settings.loadFromFile(SDL_SETTINGS_FILE);
     input.load(settings);
     zapperSetting = settings.getInt("input", "zapper", 0);
@@ -880,38 +881,16 @@ static void mainLoop()
     }
 }
 
-#if defined(_WIN32) && !defined(__DJGPP__)
-// Settings and save states go in the current folder. Started from the
-// installer's shortcut that is Program Files, which can't be written to:
-// then use %APPDATA%\WarpNES instead. (The portable zip, unpacked
-// somewhere writable, keeps everything next to the program.)
-static void useWritableFolder()
-{
-    FILE* f = fopen("warpnes.tmp", "wb");
-    if (f) { fclose(f); remove("warpnes.tmp"); return; }
-    const char* appdata = getenv("APPDATA");
-    if (!appdata || !*appdata) return;
-    std::string dir = std::string(appdata) + "\\WarpNES";
-    _mkdir(dir.c_str());
-    if (_chdir(dir.c_str()) == 0) printf("Settings and saves: %s\n", dir.c_str());
-}
-#endif
 
 int main(int argc, char** argv)
 {
-#if defined(_WIN32) && !defined(__DJGPP__)
-    useWritableFolder();
-#endif
+    userDataDir();   // MS-DOS: remember the starting folder before the browser moves
+    settingsFile = userDataPath("warpnes.ini");
 #ifdef __DJGPP__
     setvbuf(stdout, NULL, _IONBF, 0); // WARPNES ROM.NES > LOG.TXT keeps everything, even after a crash
     // Long file names when DOS has them (Windows 9x, DOSLFN; SET LFN=N turns
     // them off); show short names as they are rather than lowercased
     _crt0_startup_flags |= _CRT0_FLAG_PRESERVE_FILENAME_CASE;
-    if (argv[0]) {
-        std::string exe = argv[0];
-        size_t slash = exe.find_last_of("/\\");
-        if (slash != std::string::npos) settingsFile = exe.substr(0, slash + 1) + "warpnes.ini";
-    }
 #endif
 
     if (!initialize())

@@ -4,6 +4,7 @@
 #include <string>
 
 #include "WarpNES.hpp"
+#include "../UserData.hpp"
 #include "Mappers.hpp"
 #include "../Configuration.hpp"
 #include "../Emulation/APU.hpp"
@@ -2758,9 +2759,9 @@ void WarpNES::saveState(const std::string &filename) {
   if (baseName.length() > 8) {
     baseName = baseName.substr(0, 8);
   }
-  actualFilename = baseName + ".SAV";
+  actualFilename = userDataPath(baseName + ".SAV");
 #else
-  actualFilename = filename;
+  actualFilename = userDataPath(filename);
 #endif
 
   std::ofstream file(actualFilename, std::ios::binary);
@@ -2875,9 +2876,9 @@ bool WarpNES::loadState(const std::string &filename) {
   if (baseName.length() > 8) {
     baseName = baseName.substr(0, 8);
   }
-  actualFilename = baseName + ".SAV";
+  actualFilename = userDataPath(baseName + ".SAV");
 #else
-  actualFilename = filename;
+  actualFilename = userDataPath(filename);
 #endif
 
   std::ifstream file(actualFilename, std::ios::binary);

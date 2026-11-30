@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include "GTKMainWindow.hpp"
+#include "UserData.hpp"
 #include "Emulation/WarpNES.hpp"
 #include "Emulation/ControllerSDL.hpp"
 #include "Emulation/GameGenie.hpp"
@@ -289,7 +290,7 @@ bool GTKMainWindow::load_rom(const char* filename) {
 
     gameGenie = new GameGenie(engine);
     size_t codesLoaded = 0;
-    if (gameGenie->loadCodesFromFile(engine->getROMBaseName() + ".gg")) {
+    if (gameGenie->loadCodesFromFile(userDataPath(engine->getROMBaseName() + ".gg"))) {
         codesLoaded = gameGenie->getEnabledCodeCount();
     }
 
@@ -1187,7 +1188,7 @@ void GTKMainWindow::show_game_genie_dialog() {
     }
     if (!gameGenie) {
         gameGenie = new GameGenie(engine);
-        gameGenie->loadCodesFromFile(engine->getROMBaseName() + ".gg");
+        gameGenie->loadCodesFromFile(userDataPath(engine->getROMBaseName() + ".gg"));
     }
 
     GtkWidget *content, *buttons;
@@ -1483,7 +1484,7 @@ void GTKMainWindow::save_game_genie_codes_file() {
 // ---------------------------------------------------------------------------
 void GTKMainWindow::load_key_mappings() {
     // gtk3_controls.cfg is read for compatibility with the old GTK3 frontend
-    FILE* file = fopen("gtk_controls.cfg", "r");
+    FILE* file = fopen(userDataPath("gtk_controls.cfg").c_str(), "r");
     if (!file) file = fopen("gtk3_controls.cfg", "r");
     if (!file) file = fopen("controls.cfg", "r");
     if (!file) return;
@@ -1518,7 +1519,7 @@ void GTKMainWindow::load_key_mappings() {
 }
 
 void GTKMainWindow::save_key_mappings() {
-    FILE* file = fopen("gtk_controls.cfg", "w");
+    FILE* file = fopen(userDataPath("gtk_controls.cfg").c_str(), "w");
     if (!file) return;
 
     fprintf(file, "P1_UP=%u\n", player1_keys.up);
@@ -1541,7 +1542,7 @@ void GTKMainWindow::save_key_mappings() {
 }
 
 void GTKMainWindow::load_video_settings() {
-    FILE* file = fopen("video_settings.cfg", "r");
+    FILE* file = fopen(userDataPath("video_settings.cfg").c_str(), "r");
     if (!file) {
         return;
     }
@@ -1595,7 +1596,7 @@ void GTKMainWindow::load_video_settings() {
 }
 
 void GTKMainWindow::save_video_settings() {
-    FILE* file = fopen("video_settings.cfg", "w");
+    FILE* file = fopen(userDataPath("video_settings.cfg").c_str(), "w");
     if (!file) return;
 
     fprintf(file, "# WarpNES GTK Video Settings\n");
@@ -2169,7 +2170,7 @@ bool GTKMainWindow::colors_equal(uint32_t c1, uint32_t c2) {
 
 // Main function
 int main(int argc, char* argv[]) {
-    Configuration::initialize("config.cfg");
+    Configuration::initialize(userDataPath("config.cfg"));
 
     printf("WarpNES GTK4 NES Emulator\n");
 

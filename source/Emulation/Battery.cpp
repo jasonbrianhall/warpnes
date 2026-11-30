@@ -1,4 +1,5 @@
 #include "WarpNES.hpp"
+#include "../UserData.hpp"
 #include "../Configuration.hpp"
 #include "APU.hpp"
 #ifdef ALLEGRO_BUILD
@@ -42,7 +43,7 @@ void WarpNES::loadSRAM() {
   }
   
   // Create battery save filename with .srm extension
-  std::string saveFilename = romBaseName + ".srm";
+  std::string saveFilename = userDataPath(romBaseName + ".srm");
   
   std::ifstream file(saveFilename, std::ios::binary);
   if (!file.is_open()) {
@@ -63,7 +64,7 @@ void WarpNES::saveSRAM() {
   }
   
   // Create battery save filename with .srm extension
-  std::string saveFilename = romBaseName + ".srm";
+  std::string saveFilename = userDataPath(romBaseName + ".srm");
   
   std::ofstream file(saveFilename, std::ios::binary);
   if (!file.is_open()) {

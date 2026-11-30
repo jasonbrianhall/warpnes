@@ -7,6 +7,7 @@
 #include <cstring>
 #include <cstdlib>
 #include "AllegroMainWindow.hpp"
+#include "UserData.hpp"
 #include "Emulation/WarpNES.hpp" 
 #include "Emulation/Controller.hpp"
 #include "Configuration.hpp"
@@ -1991,7 +1992,7 @@ void AllegroMainWindow::checkPlayerInput(Player player)
 
 void AllegroMainWindow::saveControlConfig()
 {
-    FILE* f = fopen("controls.cfg", "w");  // "w" = write text, 8.3 filename
+    FILE* f = fopen(userDataPath("controls.cfg").c_str(), "w");  // "w" = write text, 8.3 filename
     if (f) {
         // Write version header
         fprintf(f, "# Super Mario Bros Control Configuration\n");
@@ -2105,7 +2106,7 @@ void AllegroMainWindow::runJoystickTest()
 
 void AllegroMainWindow::loadControlConfig()
 {
-    FILE* f = fopen("controls.cfg", "r");  // "r" = read text
+    FILE* f = fopen(userDataPath("controls.cfg").c_str(), "r");  // "r" = read text
     if (f) {
         char line[256];
         char key[64];
@@ -2995,7 +2996,7 @@ void AllegroMainWindow::resetVideoDefaults()
 
 void AllegroMainWindow::saveVideoConfig()
 {
-    FILE* f = fopen("video.cfg", "w");
+    FILE* f = fopen(userDataPath("video.cfg").c_str(), "w");
     if (f) {
         fprintf(f, "# Video Configuration\n");
         fprintf(f, "VIDEO_MODE=%d\n", videoSettings.currentMode);
@@ -3008,7 +3009,7 @@ void AllegroMainWindow::saveVideoConfig()
 
 void AllegroMainWindow::loadVideoConfig()
 {
-    FILE* f = fopen("video.cfg", "r");
+    FILE* f = fopen(userDataPath("video.cfg").c_str(), "r");
     if (f) {
         char line[256];
         char key[64];
@@ -3401,6 +3402,7 @@ void debugMapperInfo(const char* romFilename)
 
 int main(int argc, char** argv) 
 {
+    userDataDir();   // remember the starting folder (MS-DOS)
     printf("WarpNES\n");
     
     // Parse command line arguments
@@ -3452,7 +3454,7 @@ int main(int argc, char** argv)
     printf("Initializing...\n");
     
     // Initialize Configuration first (CRITICAL for sound)
-    Configuration::initialize(CONFIG_FILE_NAME);
+    Configuration::initialize(userDataPath(CONFIG_FILE_NAME));
     
     printf("Configuration loaded:\n");
     printf("Audio enabled: %s\n", Configuration::getAudioEnabled() ? "Yes" : "No");
