@@ -608,7 +608,25 @@ private:
     bool readDir(const std::string& p)
     {
         std::vector<Entry> dirs, files;
-#ifdef _MSC_VER
+#if defined(__DJGPP__)
+        // findfirst/findnext give the attributes with each name; stat() on
+        // every file is very slow in DJGPP's libc (big folders took ages)
+        struct ffblk ff;
+        int attrs = FA_RDONLY | FA_HIDDEN | FA_SYSTEM | FA_DIREC | FA_ARCH;
+        if (findfirst(join(p, "*.*").c_str(), &ff, attrs) != 0) {
+            // an empty folder (or drive root) still opens; a missing one doesn't
+            DIR* d = opendir(p.c_str());
+            if (!d) return false;
+            closedir(d);
+        } else {
+            do {
+                std::string name = ff.ff_name;
+                if (name == "." || name == "..") continue;
+                if (ff.ff_attrib & FA_DIREC) dirs.push_back({ name, E_DIR });
+                else if (isGame(name)) files.push_back({ name, E_FILE });
+            } while (findnext(&ff) == 0);
+        }
+#elif defined(_MSC_VER)
         // MSVC has no dirent.h: the C runtime's _findfirst/_findnext
         struct _finddata_t fd;
         intptr_t h = _findfirst(join(p, "*").c_str(), &fd);

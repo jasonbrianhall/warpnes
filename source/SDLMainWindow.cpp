@@ -16,8 +16,8 @@
 #include <SDL3/SDL_main.h>
 #include <crt0.h>
 #include "DOSVideo.hpp"
-#include "UserData.hpp"
 #endif
+#include "UserData.hpp"
 
 #include "Emulation/WarpNES.hpp"
 #include "Emulation/ControllerSDL.hpp"
