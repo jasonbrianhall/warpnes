@@ -371,10 +371,17 @@ static Gui gui(host);
 
 // Save/load state, with an on-screen notice (the Gui is declared after the
 // host, so these live out here)
+// Save states are per game, like the GTK and Allegro versions:
+// <game>.slot1.sav (on MS-DOS without long names WarpNES makes it 8.3)
+static std::string stateFile(int slot)
+{
+    return smbEngine->getROMBaseName() + ".slot" + std::to_string(slot) + ".sav";
+}
+
 void FrontendHost::saveState(int slot)
 {
     if (!smbEngine) { gui.showToast("No game loaded", Gui::TOAST_ERROR, SDL_GetTicks()); return; }
-    smbEngine->saveState("save" + std::to_string(slot));
+    smbEngine->saveState(stateFile(slot));
     printf("State %d saved\n", slot);
     gui.showToast("State " + std::to_string(slot) + " saved", Gui::TOAST_SAVE, SDL_GetTicks());
 }
@@ -382,7 +389,7 @@ void FrontendHost::saveState(int slot)
 bool FrontendHost::loadState(int slot)
 {
     if (!smbEngine) { gui.showToast("No game loaded", Gui::TOAST_ERROR, SDL_GetTicks()); return false; }
-    bool ok = smbEngine->loadState("save" + std::to_string(slot));
+    bool ok = smbEngine->loadState(stateFile(slot));
     printf(ok ? "State %d loaded\n" : "Failed to load state %d\n", slot);
     gui.showToast(ok ? "State " + std::to_string(slot) + " loaded"
                      : "No save in slot " + std::to_string(slot),

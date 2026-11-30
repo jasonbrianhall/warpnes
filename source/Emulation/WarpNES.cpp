@@ -2704,6 +2704,35 @@ void WarpNES::writeMemory(uint16_t address, uint8_t value) {
 }
 
 // Save states
+#ifdef __DJGPP__
+#include <fcntl.h>   // _use_lfn
+#include <cctype>
+// MS-DOS: "<game>.slot<N>.sav" as it is when long file names are available;
+// otherwise an 8.3 name: the first 7 letters of the game and the slot
+// number, e.g. "Super Mario Bros.slot1.sav" -> "SUPERMA1.SAV"
+static std::string dosStateFileName(const std::string& filename)
+{
+  if (_use_lfn(filename.c_str())) return filename;
+
+  std::string game = filename, slot;
+  size_t p = filename.rfind(".slot");
+  if (p != std::string::npos && p + 5 < filename.size()) {
+    game = filename.substr(0, p);
+    slot = filename.substr(p + 5, 1);
+  } else {
+    size_t dot = game.find_last_of('.');
+    if (dot != std::string::npos) game = game.substr(0, dot);
+  }
+  std::string shortName;
+  for (char c : game) {
+    if (shortName.size() >= (slot.empty() ? 8u : 7u)) break;
+    if (isalnum((unsigned char)c) || c == '_' || c == '-') shortName += (char)toupper((unsigned char)c);
+  }
+  if (shortName.empty()) shortName = "STATE";
+  return shortName + slot + ".SAV";
+}
+#endif
+
 void WarpNES::saveState(const std::string &filename) {
   if (!romLoaded) {
     std::cerr << "Error: Cannot save state - no ROM loaded" << std::endl;
@@ -2751,15 +2780,7 @@ void WarpNES::saveState(const std::string &filename) {
   // Create appropriate filename
   std::string actualFilename;
 #ifdef __DJGPP__
-  std::string baseName = filename;
-  size_t dotPos = baseName.find_last_of('.');
-  if (dotPos != std::string::npos) {
-    baseName = baseName.substr(0, dotPos);
-  }
-  if (baseName.length() > 8) {
-    baseName = baseName.substr(0, 8);
-  }
-  actualFilename = userDataPath(baseName + ".SAV");
+  actualFilename = userDataPath(dosStateFileName(filename));
 #else
   actualFilename = userDataPath(filename);
 #endif
@@ -2868,15 +2889,7 @@ bool WarpNES::loadState(const std::string &filename) {
 
   std::string actualFilename;
 #ifdef __DJGPP__
-  std::string baseName = filename;
-  size_t dotPos = baseName.find_last_of('.');
-  if (dotPos != std::string::npos) {
-    baseName = baseName.substr(0, dotPos);
-  }
-  if (baseName.length() > 8) {
-    baseName = baseName.substr(0, 8);
-  }
-  actualFilename = userDataPath(baseName + ".SAV");
+  actualFilename = userDataPath(dosStateFileName(filename));
 #else
   actualFilename = userDataPath(filename);
 #endif
