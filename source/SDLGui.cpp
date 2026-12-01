@@ -203,6 +203,13 @@ static void text(int x, int y, const std::string& s, uint16_t c)
             for (int col = 0; col < GUI_FONT_W && bits; col++, bits >>= 3) {
                 int a = bits & 7, px = x + col;
                 if (!a || px < 0 || px >= cvW) continue;
+#ifdef __DJGPP__
+                // MS-DOS: solid pixels only. At 256x240 through VGA's 256
+                // colour palette the anti-aliased edges come out as muddy
+                // greys that blur the text; half coverage or more is ink.
+                if (a * 2 < GUI_FONT_LEVELS) continue;
+                a = GUI_FONT_LEVELS;
+#endif
                 uint16_t& d = cv[py * cvStride + px];
                 d = a >= GUI_FONT_LEVELS ? c : mix565(d, c, a * 255 / GUI_FONT_LEVELS);
             }
@@ -495,7 +502,7 @@ public:
         }
     }
 
-    void draw(uint32_t) override
+    void draw(uint32_t now) override
     {
         place();
         window(x, y, w, h, title);
@@ -513,13 +520,22 @@ public:
                 default: return en.name;
             }
         });
+        if (entries.empty() && !filter.empty())
+            text(list.x + 4, list.y + 3, "No matches", C_GRAY);
         openBtn.set(x + w - 112, y + h - 17, 52, "Open");
         cancelBtn.set(x + w - 56, y + h - 17, 52, "Cancel");
         openBtn.draw(openBtn.hit(mx(), my()));
         cancelBtn.draw(cancelBtn.hit(mx(), my()));
-        char info[32];
-        snprintf(info, sizeof(info), "%d games", games);
-        text(x + 6, y + h - 14, info, C_GRAY);
+        if (filter.empty()) {
+            char info[48];
+            snprintf(info, sizeof(info), "%d games", games);
+            text(x + 6, y + h - 14, info, C_GRAY);
+        } else {
+            // what has been typed so far (Esc clears it)
+            bool blink = (now / 400) % 2;
+            std::string s = "Find:" + filter + (blink ? "_" : " ");
+            text(x + 6, y + h - 14, fitText(s, w - 112 - 10, true), C_TEXT);
+        }
     }
 
     DialogResult handle(const GuiEvent& e, uint32_t now) override
@@ -550,11 +566,22 @@ public:
                 list.wheel(e.wheel);
                 break;
             case GuiEvent::KeyDown:
-                if (e.scancode == SDL_SCANCODE_ESCAPE) return DialogResult::Close;
+                if (e.scancode == SDL_SCANCODE_ESCAPE) {
+                    if (filter.empty()) return DialogResult::Close;
+                    setFilter("");
+                    break;
+                }
                 if (e.scancode == SDL_SCANCODE_RETURN || e.scancode == SDL_SCANCODE_KP_ENTER) return activate();
-                if (e.scancode == SDL_SCANCODE_BACKSPACE) { goUp(); break; }
+                if (e.scancode == SDL_SCANCODE_BACKSPACE) {
+                    if (filter.empty()) goUp();
+                    else setFilter(filter.substr(0, filter.size() - 1));
+                    break;
+                }
                 if (list.key(e.scancode)) break;
-                jumpToLetter(e.scancode);
+                if (char c = keyChar(e)) {
+                    if (filter.size() < 40 && !(c == ' ' && (filter.empty() || filter.back() == ' ')))
+                        setFilter(filter + c);
+                }
                 break;
             default:
                 break;
@@ -565,8 +592,10 @@ public:
 private:
     enum Kind { E_PARENT, E_DRIVE, E_DIR, E_FILE };
     struct Entry { std::string name; Kind kind; };
-    std::vector<Entry> entries;
+    std::vector<Entry> all;      // everything in the folder
+    std::vector<Entry> entries;  // what the list shows (all, or the search matches)
     std::string path;
+    std::string filter;          // typed search text
     ListBox list;
     Button openBtn, cancelBtn;
     int games = 0;
@@ -655,31 +684,76 @@ private:
         std::sort(dirs.begin(), dirs.end(), byName);
         std::sort(files.begin(), files.end(), byName);
 
-        entries.clear();
-        if (!isRoot(p)) entries.push_back({ "..", E_PARENT });
-        entries.insert(entries.end(), dirs.begin(), dirs.end());
-        entries.insert(entries.end(), files.begin(), files.end());
+        all.clear();
+        if (!isRoot(p)) all.push_back({ "..", E_PARENT });
+        all.insert(all.end(), dirs.begin(), dirs.end());
+        all.insert(all.end(), files.begin(), files.end());
 #ifdef __DJGPP__
         // Drive letters (NESticle style, at the end of the list)
         int current = getdisk();
         int last = setdisk(current);
         for (int dr = 0; dr < last && dr < 26; dr++) {
             setdisk(dr);
-            if (getdisk() == dr) entries.push_back({ std::string(1, (char)('A' + dr)) + ":", E_DRIVE });
+            if (getdisk() == dr) all.push_back({ std::string(1, (char)('A' + dr)) + ":", E_DRIVE });
         }
         setdisk(current);
 #elif defined(_WIN32)
         // Drive letters, as on DOS
         unsigned long drives = _getdrives();
         for (int dr = 0; dr < 26; dr++)
-            if (drives & (1UL << dr)) entries.push_back({ std::string(1, (char)('A' + dr)) + ":", E_DRIVE });
+            if (drives & (1UL << dr)) all.push_back({ std::string(1, (char)('A' + dr)) + ":", E_DRIVE });
 #endif
-        games = (int)files.size();
         path = p;
+        filter.clear();
+        entries = all;
+        games = (int)files.size();
         list.sel = 0;
         list.scroll = 0;
-        if (!isRoot(p) && entries.size() > 1) list.sel = 1;  // first entry after [..]
+        if (!isRoot(p) && all.size() > 1) list.sel = 1;  // first entry after [..]
         return true;
+    }
+
+    // Search: show only the games and folders whose names contain every
+    // word typed (any case), e.g. "mario 3" finds "Super Mario Bros. 3"
+    void setFilter(const std::string& f)
+    {
+        std::string keep = entries.empty() ? "" : entries[std::min(list.sel, (int)entries.size() - 1)].name;
+        filter = f;
+        std::vector<std::string> words;
+        {
+            std::string lf = lower(filter), wd;
+            for (char c : lf) {
+                if (c == ' ') { if (!wd.empty()) words.push_back(wd); wd.clear(); }
+                else wd += c;
+            }
+            if (!wd.empty()) words.push_back(wd);
+        }
+        entries.clear();
+        games = 0;
+        for (const Entry& en : all) {
+            if (!words.empty()) {
+                if (en.kind == E_PARENT || en.kind == E_DRIVE) continue;
+                std::string ln = lower(en.name);
+                bool ok = true;
+                for (const std::string& wd : words)
+                    if (ln.find(wd) == std::string::npos) { ok = false; break; }
+                if (!ok) continue;
+            }
+            entries.push_back(en);
+            if (en.kind == E_FILE) games++;
+        }
+        // keep the selected entry if it still matches, otherwise pick the
+        // first game (Enter then loads it), or the first folder
+        int sel = -1;
+        for (size_t i = 0; i < entries.size() && sel < 0; i++)
+            if (entries[i].name == keep && !words.empty()) sel = (int)i;
+        for (size_t i = 0; i < entries.size() && sel < 0; i++)
+            if (entries[i].kind == E_FILE) sel = (int)i;
+        if (sel < 0) sel = (words.empty() && !isRoot(path) && entries.size() > 1) ? 1 : 0;
+        list.sel = sel;
+        list.scroll = 0;
+        list.count = (int)entries.size();
+        list.clamp();
     }
 
     void goUp()
@@ -721,21 +795,23 @@ private:
         return DialogResult::Keep;
     }
 
-    void jumpToLetter(int sc)
+    // Character a key types into the search (0 for none)
+    static char keyChar(const GuiEvent& e)
     {
-        char c = 0;
-        if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) c = (char)('a' + (sc - SDL_SCANCODE_A));
-        else if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) c = (char)('1' + (sc - SDL_SCANCODE_1));
-        else if (sc == SDL_SCANCODE_0) c = '0';
-        if (!c) return;
-        int n = (int)entries.size();
-        for (int k = 1; k <= n; k++) {
-            int i = (list.sel + k) % n;
-            if (!entries[i].name.empty() && tolower((unsigned char)entries[i].name[0]) == c) {
-                list.sel = i;
-                list.clamp();
-                return;
-            }
+        int sc = e.scancode;
+        if (e.ctrl) return 0;
+        if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) return (char)('a' + (sc - SDL_SCANCODE_A));
+        if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) return e.shift ? 0 : (char)('1' + (sc - SDL_SCANCODE_1));
+        if (sc == SDL_SCANCODE_0) return e.shift ? 0 : '0';
+        if (sc >= SDL_SCANCODE_KP_1 && sc <= SDL_SCANCODE_KP_9) return (char)('1' + (sc - SDL_SCANCODE_KP_1));
+        if (sc == SDL_SCANCODE_KP_0) return '0';
+        switch (sc) {
+            case SDL_SCANCODE_SPACE: return ' ';
+            case SDL_SCANCODE_MINUS: return e.shift ? '_' : '-';
+            case SDL_SCANCODE_PERIOD: return e.shift ? 0 : '.';
+            case SDL_SCANCODE_APOSTROPHE: return e.shift ? 0 : '\'';
+            case SDL_SCANCODE_COMMA: return e.shift ? 0 : ',';
+            default: return 0;
         }
     }
 };
