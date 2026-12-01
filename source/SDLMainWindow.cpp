@@ -400,17 +400,47 @@ bool FrontendHost::loadState(int slot)
 /**
  * Initialize libraries for use.
  */
-// MS-DOS: each startup step goes to the log first, so after a hang the
-// last line of WARPNES > LOG.TXT shows where it stopped
+// MS-DOS: each startup step is added to WARPNES.LOG in the starting folder.
+// The file is opened and closed for every line: DOS only records a file's
+// size when it is closed, so a log kept open (or WARPNES > LOG.TXT) comes
+// out empty after a hang and a reset. The last line shows where it stopped.
 #ifdef __DJGPP__
-#define STARTUP_STEP(name) printf("Startup: %s\n", name)
+#include <cstdarg>
+#include <limits.h>
+#include <time.h>     // uclock
+#include <unistd.h>
+static char tracePath[PATH_MAX + 16];
+static void traceStep(const char* fmt, ...)
+{
+    static bool first = true;
+    if (first && getcwd(tracePath, PATH_MAX)) {
+        size_t n = strlen(tracePath);
+        if (n && tracePath[n - 1] != '/' && tracePath[n - 1] != '\\') strcat(tracePath, "/");
+        strcat(tracePath, "WARPNES.LOG");
+    }
+    if (!tracePath[0]) return;
+    FILE* f = fopen(tracePath, first ? "w" : "a");
+    first = false;
+    if (!f) return;
+    fprintf(f, "%8u ", (unsigned)uclock() / (UCLOCKS_PER_SEC / 1000));
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
+#define STARTUP_STEP(name) (printf("Startup: %s\n", name), traceStep("%s", name))
+#define TRACE(...) traceStep(__VA_ARGS__)
 #else
 #define STARTUP_STEP(name) ((void)0)
+#define TRACE(...) ((void)0)
 #endif
 
 static bool initialize()
 {
     // Load the configuration
+    STARTUP_STEP("configuration");
     Configuration::initialize(userDataPath(CONFIG_FILE_NAME));
     settings.loadFromFile(SDL_SETTINGS_FILE);
     input.load(settings);
@@ -419,11 +449,32 @@ static bool initialize()
 
     // Initialize SDL with joystick support
     STARTUP_STEP("SDL_Init");
+#ifdef __DJGPP__
+    // One part at a time, so the log shows which one stops
+    static const struct { Uint32 flag; const char* name; } parts[] = {
+        { 0, "SDL_Init core" },
+        { SDL_INIT_VIDEO, "SDL_Init video" },
+        { SDL_INIT_AUDIO, "SDL_Init audio" },
+        { SDL_INIT_JOYSTICK, "SDL_Init joystick" },
+        { SDL_INIT_GAMECONTROLLER, "SDL_Init gamecontroller" },
+    };
+    for (const auto& p : parts)
+    {
+        STARTUP_STEP(p.name);
+        if ((p.flag ? SDL_InitSubSystem(p.flag) : SDL_Init(0)) < 0)
+        {
+            std::cout << p.name << " failed during initialize(): " << SDL_GetError() << std::endl;
+            TRACE("%s failed: %s", p.name, SDL_GetError());
+            return false;
+        }
+    }
+#else
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) < 0)
     {
         std::cout << "SDL_Init() failed during initialize(): " << SDL_GetError() << std::endl;
         return false;
     }
+#endif
 
 #ifdef __DJGPP__
     // MS-DOS: the window is the whole screen, in a VESA or VGA mode; there is
@@ -495,13 +546,16 @@ static bool initialize()
         // uses. With one, SDL2 may hand the callback the device's own
         // format instead (on Windows, WASAPI's 32-bit float stereo), and
         // the 8-bit samples written into it come out as silence.
+        STARTUP_STEP("SDL_OpenAudio");
         if (SDL_OpenAudio(&desiredSpec, NULL) < 0)
         {
             std::cout << "SDL_OpenAudio() failed, no sound: " << SDL_GetError() << std::endl;
+            TRACE("SDL_OpenAudio failed: %s", SDL_GetError());
         }
         else
         {
             // Start playing audio
+            STARTUP_STEP("SDL_PauseAudio");
             SDL_PauseAudio(0);
         }
     }
@@ -511,7 +565,9 @@ static bool initialize()
     scalingCache->initialize();
 #endif
 
+    STARTUP_STEP("joysticks");
     input.openJoysticks();
+    STARTUP_STEP("initialize done");
     return true;
 }
 
@@ -812,12 +868,16 @@ static void mainLoop()
     int progStartTime = SDL_GetTicks();
     int frame = 0;
 
+    int traced = 0;   // MS-DOS log: each part of the first frames
     while (running)
     {
+        bool tr = traced < 5;
+        if (tr) TRACE("frame %d: events", traced);
         uint32_t now = SDL_GetTicks();
         SDL_Event event;
         while (SDL_PollEvent(&event)) handleEvent(event, now);
         if (!running) break;
+        if (tr) TRACE("frame %d: emulate", traced);
 
         // No game: the game browser stays up
         if (!smbEngine && !gui.active()) gui.openGameBrowser();
@@ -847,6 +907,7 @@ static void mainLoop()
         gui.setZapperMode(smbEngine && smbEngine->isZapperEnabled());
 
         gui.setPausedLabel(paused && smbEngine && !gui.active());
+        if (tr) TRACE("frame %d: draw and present", traced);
         if (gui.visible(now))
         {
             int y0 = 0, y1 = RENDER_HEIGHT;
@@ -905,6 +966,8 @@ static void mainLoop()
         }
 
         // Frame timing
+        if (tr) TRACE("frame %d: wait", traced);
+        if (tr) traced++;
         int nowTicks = SDL_GetTicks();
         int delay = progStartTime + int(double(frame) * double(MS_PER_SEC) / double(Configuration::getFrameRate())) - nowTicks;
         if (delay > 0)
@@ -936,6 +999,7 @@ int main(int argc, char** argv)
     _crt0_startup_flags |= _CRT0_FLAG_PRESERVE_FILENAME_CASE;
 #endif
 
+    STARTUP_STEP("start");
     if (!initialize())
     {
         std::cout << "Failed to initialize. Please check previous error messages for more information. The program will now exit.\n";
@@ -948,9 +1012,12 @@ int main(int argc, char** argv)
     // on some machines, while a bad argument never did)
     bool noGame = argc < 2;
     std::string game = noGame ? std::string("") : std::string(argv[1]);
+    STARTUP_STEP("load game");
     if (!host.loadGame(game))
     {
+        STARTUP_STEP("game browser");
         gui.openGameBrowser();
+        STARTUP_STEP("message");
         if (noGame)
             gui.showMessage("Load Game", "Choose a game to play.");
         else
