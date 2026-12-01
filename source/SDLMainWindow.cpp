@@ -961,7 +961,8 @@ static void mainLoop()
         int delay = progStartTime + int(double(frame) * double(MS_PER_SEC) / double(Configuration::getFrameRate())) - nowTicks;
         if (delay > 0)
         {
-            SDL_Delay(delay);
+            // Never sleep long at once, even if the clock misbehaves
+            SDL_Delay(delay > 100 ? 100 : delay);
         }
         else
         {

@@ -32,8 +32,109 @@
    the same approach SDL2-dos used and gives sub-microsecond precision without
    any extra setup. */
 
+/* WarpNES-DOS: a clock that keeps running under a hypervisor.
+
+   uclock() adds the PIT counter to the BIOS tick count at 0040:006C, which
+   only the real-mode IRQ0 handler advances. Under a hypervisor such as
+   vmdos on real hardware, IRQ0 may not reach real mode while a protected-
+   mode program runs without calling DOS, so uclock() stays inside one 55 ms
+   tick: SDL_GetTicks() stops, SDL_Delay() never returns, and a program that
+   waits for time to pass shows a blank screen (writing a log line, which is
+   a trip to real mode, made it work).
+
+   On a CPU with a time-stamp counter (Pentium and later) the counter is the
+   clock instead: RDTSC needs no interrupts and no traps. It is calibrated
+   once against the BIOS tick read with INT 1Ah, whose real-mode trips let
+   the tick advance. Without a usable TSC, uclock() as before. */
+
+#include <dpmi.h>
+
+static int timer_mode = 0;   /* 0 = not chosen yet, 1 = TSC, 2 = uclock() */
+static Uint64 tsc_hz;
+static Uint64 tsc_start;
+
+static Uint64 read_tsc(void)
+{
+    Uint32 lo, hi;
+    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((Uint64)hi << 32) | lo;
+}
+
+static bool cpu_has_tsc(void)
+{
+    /* CPUID exists if the ID flag (EFLAGS bit 21) can be toggled */
+    Uint32 f1, f2;
+    __asm__ __volatile__(
+        "pushfl\n\t"
+        "pushfl\n\t"
+        "popl %0\n\t"
+        "movl %0, %1\n\t"
+        "xorl $0x200000, %0\n\t"
+        "pushl %0\n\t"
+        "popfl\n\t"
+        "pushfl\n\t"
+        "popl %0\n\t"
+        "popfl\n\t"
+        : "=&r"(f1), "=&r"(f2));
+    if (((f1 ^ f2) & 0x200000) == 0) {
+        return false;
+    }
+    Uint32 a, b, c, d;
+    __asm__ __volatile__("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1));
+    return (d & (1u << 4)) != 0;
+}
+
+static Uint32 bios_ticks(void)
+{
+    __dpmi_regs r;
+    SDL_zero(r);
+    r.h.ah = 0x00; /* INT 1Ah: read system timer tick count */
+    __dpmi_int(0x1A, &r);
+    return ((Uint32)r.x.cx << 16) | r.x.dx;
+}
+
+static void choose_timer(void)
+{
+    timer_mode = 2;
+    if (!cpu_has_tsc()) {
+        return;
+    }
+    /* Line up with a tick edge, then time three ticks (about 165 ms). Give
+       up (and use uclock()) if the tick never moves. */
+    const int TICKS = 3;
+    Uint32 t0 = bios_ticks(), t;
+    Uint64 guard = read_tsc();
+    while ((t = bios_ticks()) == t0) {
+        if (read_tsc() - guard > 10000000000ULL) { /* a few seconds */
+            return;
+        }
+    }
+    Uint64 a = read_tsc();
+    Uint32 ta = t;
+    while ((t = bios_ticks()) - ta < (Uint32)TICKS) {
+        if (t < ta) {
+            return; /* midnight rollover: keep uclock() */
+        }
+    }
+    Uint64 b = read_tsc();
+    double seconds = (double)(t - ta) * 65536.0 / 1193182.0;
+    double hz = (double)(b - a) / seconds;
+    if (hz < 20e6 || hz > 20e9) {
+        return; /* implausible: keep uclock() */
+    }
+    tsc_hz = (Uint64)hz;
+    tsc_start = b;
+    timer_mode = 1;
+}
+
 Uint64 SDL_GetPerformanceCounter(void)
 {
+    if (timer_mode == 0) {
+        choose_timer();
+    }
+    if (timer_mode == 1) {
+        return read_tsc() - tsc_start;
+    }
     /* SDLPoP-DOS: uclock() combines the BIOS tick count with the PIT counter;
        when the two are read across a tick (virtualized timers especially, as
        under vmdos), it can step back a little. SDL and games subtract counter
@@ -49,7 +150,10 @@ Uint64 SDL_GetPerformanceCounter(void)
 
 Uint64 SDL_GetPerformanceFrequency(void)
 {
-    return (Uint64)UCLOCKS_PER_SEC;
+    if (timer_mode == 0) {
+        choose_timer();
+    }
+    return timer_mode == 1 ? tsc_hz : (Uint64)UCLOCKS_PER_SEC;
 }
 
 void SDL_SYS_DelayNS(Uint64 ns)
@@ -58,21 +162,18 @@ void SDL_SYS_DelayNS(Uint64 ns)
         DOS_Yield();
         return;
     }
-
-    const uclock_t delay_start = uclock();
-    const uclock_t target_ticks = (uclock_t)((ns * UCLOCKS_PER_SEC) / SDL_NS_PER_SECOND);
-
-    while ((uclock() - delay_start) < target_ticks) {
+    /* WarpNES-DOS: wait on the same clock as SDL_GetTicks(), and idle with
+       the DPMI "yield" call (INT 2Fh/1680h), which hands the time slice to
+       the host (or hypervisor) instead of polling the timer hardware. */
+    const Uint64 freq = SDL_GetPerformanceFrequency();
+    const Uint64 start = SDL_GetPerformanceCounter();
+    const Uint64 target = (Uint64)(((double)ns * (double)freq) / (double)SDL_NS_PER_SECOND);
+    while (SDL_GetPerformanceCounter() - start < target) {
         /* Always yield first so cooperative threads can run. */
         DOS_Yield();
-
-        /* If more than 1 ms remains, do a short sleep to avoid burning
-           100% CPU when no other threads need to run.  DJGPP's delay()
-           is a busy-wait but it does halt-loop on the PIT, which is
-           lighter than a tight uclock() poll. */
-        uclock_t remaining = target_ticks - (uclock() - delay_start);
-        if (remaining > (UCLOCKS_PER_SEC / 1000)) {
-            delay(1);
+        Uint64 elapsed = SDL_GetPerformanceCounter() - start;
+        if (elapsed < target && target - elapsed > freq / 1000) {
+            __dpmi_yield();
         }
     }
 }

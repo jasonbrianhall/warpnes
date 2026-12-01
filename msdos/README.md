@@ -119,8 +119,16 @@ What is here:
     which includes the DOS port, with SDLPoP-DOS's small fixes to it (marked
     "SDLPoP-DOS": keyboard and Sound Blaster interrupt handlers not chained to
     the BIOS, the mouse driver polled at most 100 times a second, a
-    performance counter that never goes backwards). The Makefile compiles
-    the files SDL's own build uses for DJGPP.
+    performance counter that never goes backwards), and one of ours
+    (marked "WarpNES-DOS"): src/timer/dos/SDL_systimer.c uses the CPU's
+    time-stamp counter as the clock (Pentium and later; calibrated once
+    against INT 1Ah) instead of uclock(), and SDL_Delay() idles with the
+    DPMI yield call. uclock() depends on the BIOS tick at 0040:006C, which
+    only advances when IRQ0 reaches the real-mode handler; under a
+    hypervisor such as vmdos on real hardware that can stall while the
+    program runs, freezing SDL_GetTicks() and hanging SDL_Delay(). A 486
+    (no TSC) still uses uclock(). The Makefile compiles the files SDL's own
+    build uses for DJGPP.
   * sdl3-config/ -- SDL_build_config.h and SDL_revision.h, which SDL's CMake
     would generate; made once for DJGPP.
   * cwsdpmi/ -- CWSDPMI r7 by Charles W. Sandmann (binaries, source and
