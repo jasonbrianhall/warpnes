@@ -15,6 +15,10 @@
 // the near pointers SDL needs; the frame goes straight to the screen (DOSVideo).
 #include <SDL3/SDL_main.h>
 #include <crt0.h>
+#include <cstdarg>
+#include <climits>
+#include <ctime>
+#include <unistd.h>   // getcwd
 #include "DOSVideo.hpp"
 #endif
 #include "UserData.hpp"
@@ -213,6 +217,46 @@ static void clearOverlay()
 }
 #endif
 
+// ---------------------------------------------------------------- log
+// MS-DOS: WARPNES.LOG in the starting folder, a line for each startup step
+// and for games and states loaded and saved (-nolog turns it off). The file
+// is opened and closed for every line: DOS only records a file's size when
+// it is closed, so a file kept open comes out empty after a hang and reset.
+#ifdef __DJGPP__
+static bool logEnabled = true;
+static char logPath[PATH_MAX + 16];
+
+static void logStart()
+{
+    if (!logEnabled || !getcwd(logPath, PATH_MAX)) { logPath[0] = 0; return; }
+    size_t n = strlen(logPath);
+    if (n && logPath[n - 1] != '/' && logPath[n - 1] != '\\') strcat(logPath, "/");
+    strcat(logPath, "WARPNES.LOG");
+    FILE* f = fopen(logPath, "w");   // a new log each run
+    if (f) fclose(f); else logPath[0] = 0;
+}
+
+static void logLine(const char* fmt, ...)
+{
+    if (!logPath[0]) return;
+    FILE* f = fopen(logPath, "a");
+    if (!f) return;
+    time_t t = time(nullptr);
+    char stamp[16];
+    strftime(stamp, sizeof(stamp), "%H:%M:%S", localtime(&t));
+    fprintf(f, "%s ", stamp);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
+#define LOG(...) logLine(__VA_ARGS__)
+#else
+#define LOG(...) ((void)0)
+#endif
+
 // ---------------------------------------------------------------- GUI host
 class FrontendHost : public GuiHost
 {
@@ -222,8 +266,10 @@ public:
     {
         WarpNES* engine = new WarpNES();
         printf("Loading ROM: %s\n", path.c_str());
+        if (!path.empty()) LOG("Load game: %s", path.c_str());
         if (!engine->loadROM(path)) {
             printf("Failed to load ROM file: %s\n", path.c_str());
+            if (!path.empty()) LOG("Couldn't load game: %s", path.c_str());
             delete engine;
             return false;
         }
@@ -244,6 +290,7 @@ public:
         zapperLightGunGame = isLightGunGame(path);
         engine->enableZapper(zapperWanted());
         memset(renderBuffer16, 0, sizeof(renderBuffer16));
+        LOG("Game loaded");
 #ifndef __DJGPP__
         size_t slash = path.find_last_of("/\\");
         std::string name = (slash == std::string::npos) ? path : path.substr(slash + 1);
@@ -268,7 +315,7 @@ public:
     void ggToggle(size_t i) override { if (gameGenie && gameGenie->toggleCode(i)) ggSave(); }
     void ggRemove(size_t i) override { if (gameGenie && gameGenie->removeCodeByIndex(i)) ggSave(); }
     void ggClear() override { if (gameGenie) { gameGenie->clearAllCodes(); ggSave(); } }
-    void resetGame() override { if (smbEngine) smbEngine->reset(); }
+    void resetGame() override { if (smbEngine) { LOG("Reset"); smbEngine->reset(); } }
     void saveState(int slot) override;
     bool loadState(int slot) override;
     void quit() override { running = false; }
@@ -381,16 +428,20 @@ static std::string stateFile(int slot)
 void FrontendHost::saveState(int slot)
 {
     if (!smbEngine) { gui.showToast("No game loaded", Gui::TOAST_ERROR, SDL_GetTicks()); return; }
+    LOG("Save state %d: %s", slot, stateFile(slot).c_str());
     smbEngine->saveState(stateFile(slot));
     printf("State %d saved\n", slot);
+    LOG("State %d saved", slot);
     gui.showToast("State " + std::to_string(slot) + " saved", Gui::TOAST_SAVE, SDL_GetTicks());
 }
 
 bool FrontendHost::loadState(int slot)
 {
     if (!smbEngine) { gui.showToast("No game loaded", Gui::TOAST_ERROR, SDL_GetTicks()); return false; }
+    LOG("Load state %d: %s", slot, stateFile(slot).c_str());
     bool ok = smbEngine->loadState(stateFile(slot));
     printf(ok ? "State %d loaded\n" : "Failed to load state %d\n", slot);
+    LOG(ok ? "State %d loaded" : "Couldn't load state %d", slot);
     gui.showToast(ok ? "State " + std::to_string(slot) + " loaded"
                      : "No save in slot " + std::to_string(slot),
                   ok ? Gui::TOAST_LOAD : Gui::TOAST_ERROR, SDL_GetTicks());
@@ -400,47 +451,17 @@ bool FrontendHost::loadState(int slot)
 /**
  * Initialize libraries for use.
  */
-// MS-DOS: each startup step is added to WARPNES.LOG in the starting folder.
-// The file is opened and closed for every line: DOS only records a file's
-// size when it is closed, so a log kept open (or WARPNES > LOG.TXT) comes
-// out empty after a hang and a reset. The last line shows where it stopped.
+// MS-DOS: each startup step goes on the screen and in WARPNES.LOG, so after
+// a hang the last line of the log shows where it stopped
 #ifdef __DJGPP__
-#include <cstdarg>
-#include <limits.h>
-#include <time.h>     // uclock
-#include <unistd.h>
-static char tracePath[PATH_MAX + 16];
-static void traceStep(const char* fmt, ...)
-{
-    static bool first = true;
-    if (first && getcwd(tracePath, PATH_MAX)) {
-        size_t n = strlen(tracePath);
-        if (n && tracePath[n - 1] != '/' && tracePath[n - 1] != '\\') strcat(tracePath, "/");
-        strcat(tracePath, "WARPNES.LOG");
-    }
-    if (!tracePath[0]) return;
-    FILE* f = fopen(tracePath, first ? "w" : "a");
-    first = false;
-    if (!f) return;
-    fprintf(f, "%8u ", (unsigned)uclock() / (UCLOCKS_PER_SEC / 1000));
-    va_list ap;
-    va_start(ap, fmt);
-    vfprintf(f, fmt, ap);
-    va_end(ap);
-    fputc('\n', f);
-    fclose(f);
-}
-#define STARTUP_STEP(name) (printf("Startup: %s\n", name), traceStep("%s", name))
-#define TRACE(...) traceStep(__VA_ARGS__)
+#define STARTUP_STEP(name) (printf("Startup: %s\n", name), LOG("Startup: %s", name))
 #else
 #define STARTUP_STEP(name) ((void)0)
-#define TRACE(...) ((void)0)
 #endif
 
 static bool initialize()
 {
     // Load the configuration
-    STARTUP_STEP("configuration");
     Configuration::initialize(userDataPath(CONFIG_FILE_NAME));
     settings.loadFromFile(SDL_SETTINGS_FILE);
     input.load(settings);
@@ -449,32 +470,11 @@ static bool initialize()
 
     // Initialize SDL with joystick support
     STARTUP_STEP("SDL_Init");
-#ifdef __DJGPP__
-    // One part at a time, so the log shows which one stops
-    static const struct { Uint32 flag; const char* name; } parts[] = {
-        { 0, "SDL_Init core" },
-        { SDL_INIT_VIDEO, "SDL_Init video" },
-        { SDL_INIT_AUDIO, "SDL_Init audio" },
-        { SDL_INIT_JOYSTICK, "SDL_Init joystick" },
-        { SDL_INIT_GAMECONTROLLER, "SDL_Init gamecontroller" },
-    };
-    for (const auto& p : parts)
-    {
-        STARTUP_STEP(p.name);
-        if ((p.flag ? SDL_InitSubSystem(p.flag) : SDL_Init(0)) < 0)
-        {
-            std::cout << p.name << " failed during initialize(): " << SDL_GetError() << std::endl;
-            TRACE("%s failed: %s", p.name, SDL_GetError());
-            return false;
-        }
-    }
-#else
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) < 0)
     {
         std::cout << "SDL_Init() failed during initialize(): " << SDL_GetError() << std::endl;
         return false;
     }
-#endif
 
 #ifdef __DJGPP__
     // MS-DOS: the window is the whole screen, in a VESA or VGA mode; there is
@@ -546,16 +546,13 @@ static bool initialize()
         // uses. With one, SDL2 may hand the callback the device's own
         // format instead (on Windows, WASAPI's 32-bit float stereo), and
         // the 8-bit samples written into it come out as silence.
-        STARTUP_STEP("SDL_OpenAudio");
         if (SDL_OpenAudio(&desiredSpec, NULL) < 0)
         {
             std::cout << "SDL_OpenAudio() failed, no sound: " << SDL_GetError() << std::endl;
-            TRACE("SDL_OpenAudio failed: %s", SDL_GetError());
         }
         else
         {
             // Start playing audio
-            STARTUP_STEP("SDL_PauseAudio");
             SDL_PauseAudio(0);
         }
     }
@@ -565,9 +562,7 @@ static bool initialize()
     scalingCache->initialize();
 #endif
 
-    STARTUP_STEP("joysticks");
     input.openJoysticks();
-    STARTUP_STEP("initialize done");
     return true;
 }
 
@@ -576,6 +571,7 @@ static bool initialize()
  */
 static void shutdown()
 {
+    LOG("Exit");
     SDL_CloseAudio();
     delete gameGenie;   // puts the ROM back first
     gameGenie = nullptr;
@@ -868,16 +864,12 @@ static void mainLoop()
     int progStartTime = SDL_GetTicks();
     int frame = 0;
 
-    int traced = 0;   // MS-DOS log: each part of the first frames
     while (running)
     {
-        bool tr = traced < 5;
-        if (tr) TRACE("frame %d: events", traced);
         uint32_t now = SDL_GetTicks();
         SDL_Event event;
         while (SDL_PollEvent(&event)) handleEvent(event, now);
         if (!running) break;
-        if (tr) TRACE("frame %d: emulate", traced);
 
         // No game: the game browser stays up
         if (!smbEngine && !gui.active()) gui.openGameBrowser();
@@ -907,7 +899,6 @@ static void mainLoop()
         gui.setZapperMode(smbEngine && smbEngine->isZapperEnabled());
 
         gui.setPausedLabel(paused && smbEngine && !gui.active());
-        if (tr) TRACE("frame %d: draw and present", traced);
         if (gui.visible(now))
         {
             int y0 = 0, y1 = RENDER_HEIGHT;
@@ -966,8 +957,6 @@ static void mainLoop()
         }
 
         // Frame timing
-        if (tr) TRACE("frame %d: wait", traced);
-        if (tr) traced++;
         int nowTicks = SDL_GetTicks();
         int delay = progStartTime + int(double(frame) * double(MS_PER_SEC) / double(Configuration::getFrameRate())) - nowTicks;
         if (delay > 0)
@@ -986,10 +975,32 @@ static void mainLoop()
 
 int main(int argc, char** argv)
 {
+    // Arguments: the game to load, and -nolog (MS-DOS: no WARPNES.LOG)
+    std::string game;
+    bool noGame = true;
+    for (int i = 1; i < argc; i++)
+    {
+        std::string a = argv[i];
+        std::transform(a.begin(), a.end(), a.begin(), [](unsigned char c) { return (char)tolower(c); });
+        if (a == "-nolog" || a == "--nolog" || a == "/nolog")
+        {
+#ifdef __DJGPP__
+            logEnabled = false;
+#endif
+        }
+        else if (noGame)
+        {
+            game = argv[i];
+            noGame = false;
+        }
+    }
+
 #ifdef __DJGPP__
     // First, before anything is printed (setvbuf after output is undefined)
     setvbuf(stdout, NULL, _IONBF, 0); // WARPNES ROM.NES > LOG.TXT keeps everything, even after a crash
     printf("WarpNES starting\n");
+    logStart();   // in the starting folder, before the browser moves
+    LOG("WarpNES starting%s%s", noGame ? "" : ": ", game.c_str());
 #endif
     userDataDir();   // MS-DOS: remember the starting folder before the browser moves
     settingsFile = userDataPath("warpnes.ini");
@@ -999,7 +1010,6 @@ int main(int argc, char** argv)
     _crt0_startup_flags |= _CRT0_FLAG_PRESERVE_FILENAME_CASE;
 #endif
 
-    STARTUP_STEP("start");
     if (!initialize())
     {
         std::cout << "Failed to initialize. Please check previous error messages for more information. The program will now exit.\n";
@@ -1010,14 +1020,9 @@ int main(int argc, char** argv)
     // been given that can't be loaded: the same steps, the game browser and a
     // message box over it (on MS-DOS, starting with no argument could hang
     // on some machines, while a bad argument never did)
-    bool noGame = argc < 2;
-    std::string game = noGame ? std::string("") : std::string(argv[1]);
-    STARTUP_STEP("load game");
     if (!host.loadGame(game))
     {
-        STARTUP_STEP("game browser");
         gui.openGameBrowser();
-        STARTUP_STEP("message");
         if (noGame)
             gui.showMessage("Load Game", "Choose a game to play.");
         else
