@@ -329,17 +329,19 @@ static bool fast_format(SDL_PixelFormat f)
            f == SDL_PIXELFORMAT_XRGB8888 || f == SDL_PIXELFORMAT_RGB24 || f == SDL_PIXELFORMAT_BGR24;
 }
 
-static void present_fast(const uint16_t* frame, int w, int h, SDL_Surface* screen)
+// pre: frame is already pre x pre times the w x h picture
+static void present_fast(const uint16_t* frame, int w, int h, SDL_Surface* screen, int pre = 1)
 {
-    int scale = dos_dest.w / w;
+    int scale = dos_dest.w / (w * pre);
     if (scale < 1) scale = 1;
+    int fw = w * pre;
     int bpp = SDL_BYTESPERPIXEL(screen->format);
     int cols = dos_dest.w / scale, rows = dos_dest.h / scale;
     Uint8* drow = (Uint8*)screen->pixels + dos_dest.y * screen->pitch + dos_dest.x * bpp;
     int line_bytes = cols * scale * bpp;
     if (screen->format != SDL_PIXELFORMAT_RGB565 && screen->format != SDL_PIXELFORMAT_XRGB1555) build_tab32();
     for (int y = 0; y < rows; ++y) {
-        const uint16_t* p = frame + (dos_src_y + y) * w;
+        const uint16_t* p = frame + (dos_src_y * pre + y) * fw;
         Uint8* d = drow;
         switch (screen->format) {
             case SDL_PIXELFORMAT_RGB565:
@@ -386,27 +388,51 @@ static void present_fast(const uint16_t* frame, int w, int h, SDL_Surface* scree
 }
 
 // Anything else: let SDL convert and scale.
-static void present_generic(const uint16_t* frame, int w, int h, SDL_Surface* screen)
+static void present_generic(const uint16_t* frame, int w, int h, SDL_Surface* screen, int pre = 1)
 {
-    SDL_Surface* src = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGB565, (void*)frame, w * 2);
+    SDL_Surface* src = SDL_CreateSurfaceFrom(w * pre, h * pre, SDL_PIXELFORMAT_RGB565, (void*)frame, w * pre * 2);
     if (!src) return;
     SDL_SetSurfaceBlendMode(src, SDL_BLENDMODE_NONE);
-    SDL_Rect sr = { 0, dos_src_y, w, h - 2 * dos_src_y };
+    SDL_Rect sr = { 0, dos_src_y * pre, w * pre, (h - 2 * dos_src_y) * pre };
     SDL_BlitSurfaceScaled(src, &sr, screen, &dos_dest, SDL_SCALEMODE_NEAREST);
     SDL_DestroySurface(src);
 }
 
 // ---------------------------------------------------------------- present
-void dos_present(SDL_Window* window, const uint16_t* frame, int w, int h)
+static void dos_check_layout(SDL_Surface* screen, int w, int h)
 {
-    SDL_Surface* screen = SDL_GetWindowSurface(window);
-    if (screen == NULL) return;
-
     if (screen->w != last_w || screen->h != last_h || w != last_src_w || h != last_src_h) {
         last_w = screen->w; last_h = screen->h; last_src_w = w; last_src_h = h;
         SDL_FillSurfaceRect(screen, NULL, 0);
         dos_layout(screen, w, h);
     }
+}
+
+int dos_gui_scale(SDL_Window* window, int w, int h)
+{
+    SDL_Surface* screen = SDL_GetWindowSurface(window);
+    if (screen == NULL || dos_indexed) return 1;
+    dos_check_layout(screen, w, h);   // the mode may have just changed
+    return dos_scale > 1 ? dos_scale : 1;
+}
+
+void dos_present_scaled(SDL_Window* window, const uint16_t* frame, int w, int h, int scale)
+{
+    if (scale <= 1) { dos_present(window, frame, w, h); return; }
+    SDL_Surface* screen = SDL_GetWindowSurface(window);
+    if (screen == NULL) return;
+    dos_check_layout(screen, w, h);
+    if (dos_indexed || scale != dos_scale) return;   // mode changed under us: next frame is right
+    if (fast_format(screen->format)) present_fast(frame, w, h, screen, scale);
+    else present_generic(frame, w, h, screen, scale);
+    SDL_UpdateWindowSurface(window);
+}
+
+void dos_present(SDL_Window* window, const uint16_t* frame, int w, int h)
+{
+    SDL_Surface* screen = SDL_GetWindowSurface(window);
+    if (screen == NULL) return;
+    dos_check_layout(screen, w, h);
 
     if (dos_indexed) {
         present_indexed(frame, w, h, screen);

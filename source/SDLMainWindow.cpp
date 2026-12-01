@@ -854,10 +854,31 @@ static void mainLoop()
             dos_visible_lines(RENDER_HEIGHT, &y0, &y1);
 #endif
 #ifdef __DJGPP__
-            memcpy(guiBuffer16, renderBuffer16, sizeof(guiBuffer16));
-            if (!gui.active()) drawCrosshair(guiBuffer16);
-            gui.draw(guiBuffer16, RENDER_WIDTH, RENDER_HEIGHT, y0, y1, now);
-            present(guiBuffer16);
+            int gs = dos_gui_scale(window, RENDER_WIDTH, RENDER_HEIGHT);
+            if (gs > 1) {
+                // Hicolor mode that enlarges the picture: enlarge it here and
+                // draw the GUI at screen resolution (smooth text), instead of
+                // drawing at 256x240 and having it all blown up blocky
+                static std::vector<uint16_t> big;
+                int bw = RENDER_WIDTH * gs;
+                big.resize((size_t)bw * RENDER_HEIGHT * gs);
+                for (int y = 0; y < RENDER_HEIGHT; y++) {
+                    const uint16_t* s = renderBuffer16 + y * RENDER_WIDTH;
+                    uint16_t* d = &big[(size_t)y * gs * bw];
+                    for (int x = 0; x < RENDER_WIDTH; x++)
+                        for (int k = 0; k < gs; k++) *d++ = s[x];
+                    for (int k = 1; k < gs; k++)
+                        memcpy(&big[((size_t)y * gs + k) * bw], &big[(size_t)y * gs * bw], bw * 2);
+                }
+                if (!gui.active()) drawCrosshair(big.data(), gs);
+                gui.draw(big.data(), RENDER_WIDTH, RENDER_HEIGHT, y0, y1, now, gs);
+                dos_present_scaled(window, big.data(), RENDER_WIDTH, RENDER_HEIGHT, gs);
+            } else {
+                memcpy(guiBuffer16, renderBuffer16, sizeof(guiBuffer16));
+                if (!gui.active()) drawCrosshair(guiBuffer16);
+                gui.draw(guiBuffer16, RENDER_WIDTH, RENDER_HEIGHT, y0, y1, now);
+                present(guiBuffer16);
+            }
 #else
             // On their own layer, so smoothing and filters leave them sharp
             clearOverlay();

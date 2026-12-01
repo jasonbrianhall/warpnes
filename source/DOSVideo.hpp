@@ -30,5 +30,13 @@ void dos_visible_lines(int pic_h, int* y0, int* y1);
 // Put a frame (RGB565, w x h pixels) on the screen.
 void dos_present(SDL_Window* window, const uint16_t* frame, int w, int h);
 
+// How many times the w x h picture is enlarged on the screen in hicolor
+// modes (1 in mode 13h): the GUI is drawn that much larger, so its text is
+// smooth instead of blocky
+int dos_gui_scale(SDL_Window* window, int w, int h);
+// The same, but frame is already (w * scale) x (h * scale) pixels, scale
+// from dos_gui_scale
+void dos_present_scaled(SDL_Window* window, const uint16_t* frame, int w, int h, int scale);
+
 #endif // __DJGPP__
 #endif // DOS_VIDEO_HPP

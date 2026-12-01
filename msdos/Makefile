@@ -331,6 +331,7 @@ GAME_SRCS = \
   Emulation/ControllerSDL.cpp \
   SDLMainWindow.cpp \
   SDLGui.cpp \
+  XBRZScaler.cpp \
   SDLInput.cpp \
   DOSVideo.cpp
 

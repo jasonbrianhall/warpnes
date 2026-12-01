@@ -5,6 +5,15 @@
 #include "SDLInput.hpp"
 #include "GuiFontDejaVu.h"
 
+// MS-DOS has no TrueType renderer: a GUI drawn larger than 256x240 uses the
+// bitmap font enlarged with xBRZ
+#if defined(__DJGPP__) && !defined(GUI_XBRZ_FONT)
+#define GUI_XBRZ_FONT
+#endif
+#ifdef GUI_XBRZ_FONT
+#include "XBRZScaler.hpp"
+#endif
+
 #include <SDL2/SDL.h>   // scancodes only
 
 #include <algorithm>
@@ -100,7 +109,7 @@ static inline uint16_t mix565(uint16_t d, uint16_t c, int a)
 // baseline (y)
 struct GlyphImage { int x0 = 0, y0 = 0, w = 0, h = 0; std::vector<uint8_t> a; };
 
-#ifndef __DJGPP__
+#ifndef GUI_XBRZ_FONT
 // ---- DejaVu Sans Mono at any size (desktop builds), with stb_truetype,
 // from felixterminal's DejaVuMono.h
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -160,20 +169,68 @@ static const GlyphImage* ttfGlyph(unsigned char ch, int s)
 }
 #endif
 
+#ifdef GUI_XBRZ_FONT
+// The bitmap font's glyph for ch enlarged s times with xBRZ (smooth curves
+// and diagonals, still sharp), rendered once and kept. Used for the larger
+// GUI on MS-DOS, which has no TrueType renderer.
+static const GlyphImage* xbrzGlyph(unsigned char ch, int s)
+{
+    static std::vector<GlyphImage> cache[9];
+    if (s < 2 || s > 8) return nullptr;
+    std::vector<GlyphImage>& set = cache[s];
+    if (set.empty()) {
+        set.resize(95);
+        const int PW = GUI_FONT_W + 2, PH = GUI_FONT_H + 2;   // a blank pixel around the cell
+        int f = std::min(s, 4);                                // xBRZ does 2x-4x
+        std::vector<uint32_t> src(PW * PH), dst(PW * f * PH * f);
+        for (int c = 33; c <= 126; c++) {
+            const unsigned int* g = guiFont[c - 32];
+            for (int i = 0; i < PW * PH; i++) src[i] = 0xFFFFFFFFu;
+            for (int r = 0; r < GUI_FONT_H; r++)
+                for (int col = 0; col < GUI_FONT_W; col++) {
+                    int a = (g[r] >> (3 * col)) & 7;
+                    uint32_t v = 255 - a * 255 / GUI_FONT_LEVELS;   // ink dark on white
+                    src[(r + 1) * PW + col + 1] = 0xFF000000u | v << 16 | v << 8 | v;
+                }
+            xbrzStyleScale(f, src.data(), dst.data(), PW, PH);
+            GlyphImage& gi = set[c - 32];
+            gi.w = GUI_FONT_W * s; gi.h = GUI_FONT_H * s;
+            gi.x0 = 0; gi.y0 = -8 * s;   // cell top is a line above y, baseline at y + 7
+            gi.a.resize((size_t)gi.w * gi.h);
+            for (int y = 0; y < gi.h; y++)
+                for (int x = 0; x < gi.w; x++) {
+                    // beyond 4x: nearest from the 4x image
+                    int sx = x * f / s + f, sy = y * f / s + f;
+                    gi.a[(size_t)y * gi.w + x] = (uint8_t)(255 - (dst[sy * PW * f + sx] & 0xFF));
+                }
+        }
+    }
+    return &set[ch - 32];
+}
+#endif
+
 // Text in the GUI font, DejaVu Sans Mono. y is the top of the old 8-pixel
 // glyph box: the 6x10 cell starts a line above it and the baseline is at
 // y + 7. At scale 1 (and on MS-DOS) the glyphs come from the hinted bitmap
-// in GuiFontDejaVu.h; at larger scales from the TrueType font itself.
+// in GuiFontDejaVu.h; at larger scales from the TrueType font itself, or on
+// MS-DOS from that bitmap enlarged with xBRZ.
 static void text(int x, int y, const std::string& s, uint16_t c)
 {
-#ifndef __DJGPP__
+#ifdef GUI_XBRZ_FONT
+    if (cvS > 1 && cvS <= 8) {
+#else
     if (cvS > 1 && loadTTF()) {
+#endif
         int pyMin = cvY0 * cvS, pyMax = cvY1 * cvS, pxMax = cvW * cvS;
         for (size_t i = 0; i < s.size(); i++, x += CHAR_W) {
             unsigned char ch = (unsigned char)s[i];
             if (ch == ' ') continue;
             if (ch < 33 || ch > 126) ch = '?';
+#ifdef GUI_XBRZ_FONT
+            const GlyphImage* g = xbrzGlyph(ch, cvS);
+#else
             const GlyphImage* g = ttfGlyph(ch, cvS);
+#endif
             if (!g || !g->w) continue;
             int ox = x * cvS + g->x0, oy = (y + 7) * cvS + g->y0;
             for (int r = 0; r < g->h; r++) {
@@ -190,7 +247,6 @@ static void text(int x, int y, const std::string& s, uint16_t c)
         }
         return;
     }
-#endif
     for (size_t i = 0; i < s.size(); i++, x += CHAR_W) {
         unsigned char ch = (unsigned char)s[i];
         if (ch == ' ') continue;
@@ -203,13 +259,6 @@ static void text(int x, int y, const std::string& s, uint16_t c)
             for (int col = 0; col < GUI_FONT_W && bits; col++, bits >>= 3) {
                 int a = bits & 7, px = x + col;
                 if (!a || px < 0 || px >= cvW) continue;
-#ifdef __DJGPP__
-                // MS-DOS: solid pixels only. At 256x240 through VGA's 256
-                // colour palette the anti-aliased edges come out as muddy
-                // greys that blur the text; half coverage or more is ink.
-                if (a * 2 < GUI_FONT_LEVELS) continue;
-                a = GUI_FONT_LEVELS;
-#endif
                 uint16_t& d = cv[py * cvStride + px];
                 d = a >= GUI_FONT_LEVELS ? c : mix565(d, c, a * 255 / GUI_FONT_LEVELS);
             }
