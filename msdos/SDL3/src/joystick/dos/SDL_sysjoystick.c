@@ -44,43 +44,66 @@
 static Uint64 dos_joystick_next_poll_ns = 0;
 #define DOS_JOYSTICK_POLL_INTERVAL_NS SDL_MS_TO_NS(16) /* ~60 Hz is plenty for a 2-axis gameport stick */
 
+/* WarpNES-DOS: steadier axis readings, especially under a hypervisor.
+
+   The axes were timed with uclock(), which steps when the BIOS tick and
+   the PIT counter are read across a tick (it does under vmdos), and every
+   reading went straight into the calibration: one bad reading set the
+   centre or stretched the range for good, and the stick went haywire.
+   Now: timed with SDL's performance counter (the CPU's TSC where there is
+   one; see timer/dos), in microseconds; each axis reports the median of its
+   last three readings; the centre is the median of the first five; the
+   range starts at a standard stick's (about 24 us to 1124 us, a 100 kOhm
+   pot) and only widens when a new extreme is seen twice running. */
+
+#define AXIS_TIMEOUT_US 2000
+#define AXIS_STD_MIN_US 24
+#define AXIS_STD_MAX_US 1124
+#define CENTER_SAMPLES 5
+
 struct joystick_hwdata
 {
-    int axis_min[2];    /* minimum raw axis values seen */
-    int axis_max[2];    /* maximum raw axis values seen */
-    int axis_center[2]; /* center raw axis values (captured on first read) */
-    bool calibrated;    /* whether we've seen enough range */
+    int hist[2][3];       /* last three raw readings per axis */
+    int nhist[2];
+    int center_samples[2][CENTER_SAMPLES];
+    int ncenter[2];
+    int axis_center[2];   /* -1 until known */
+    int axis_min[2];
+    int axis_max[2];
+    int pending_min[2];   /* candidate new extremes, seen once */
+    int pending_max[2];
 };
 
 /*
- * Read joystick axes directly from the gameport. This is done by timing how
- * long each axis bit stays high. This is similar to how the BIOS does it, but
- * with a tighter timeout. An axis that hasn't fired by the timeout is reported
- * as -1.
+ * Read joystick axes directly from the gameport, timing how long each axis
+ * bit stays high, in microseconds. An axis that hasn't fired by the timeout
+ * is reported as -1.
  */
 static void ReadGameportAxes(int *axis_x, int *axis_y)
 {
     Uint8 pending = GAMEPORT_AXIS_X | GAMEPORT_AXIS_Y;
-    uclock_t start, elapsed;
+    const Uint64 freq = SDL_GetPerformanceFrequency();
+    const Uint64 timeout = freq * AXIS_TIMEOUT_US / 1000000;
+    Uint64 start, elapsed;
     Uint8 val;
 
     *axis_x = -1;
     *axis_y = -1;
 
     outportb(GAMEPORT, 0xFF);
-    start = uclock();
+    start = SDL_GetPerformanceCounter();
     do {
         val = inportb(GAMEPORT);
-        elapsed = uclock() - start;
+        elapsed = SDL_GetPerformanceCounter() - start;
         if ((pending & GAMEPORT_AXIS_X) && !(val & GAMEPORT_AXIS_X)) {
-            *axis_x = (int)elapsed;
+            *axis_x = (int)(elapsed * 1000000 / freq);
             pending &= ~GAMEPORT_AXIS_X;
         }
         if ((pending & GAMEPORT_AXIS_Y) && !(val & GAMEPORT_AXIS_Y)) {
-            *axis_y = (int)elapsed;
+            *axis_y = (int)(elapsed * 1000000 / freq);
             pending &= ~GAMEPORT_AXIS_Y;
         }
-    } while (pending && elapsed < (UCLOCKS_PER_SEC / 500)); /* 2 ms */
+    } while (pending && elapsed < timeout);
 }
 
 /*
@@ -95,39 +118,76 @@ static bool ProbeGameport(void)
     return (axis_x >= 0) || (axis_y >= 0);
 }
 
-static Sint16 CalibrateAxis(int raw, struct joystick_hwdata *hwdata, int axis)
+static int Median3(int a, int b, int c)
 {
-    int range;
-    int centered;
+    if (a > b) { int t = a; a = b; b = t; }
+    if (b > c) { b = c; }
+    return a > b ? a : b;
+}
 
-    if (raw < 0) {
-        return 0; /* axis not connected, report center */
+/* Feeds one raw reading; returns false while there's nothing to report yet. */
+static bool CalibrateAxis(int raw, struct joystick_hwdata *hw, int axis, Sint16 *out)
+{
+    if (raw < 0 || raw > AXIS_TIMEOUT_US) {
+        return false; /* no reading this time */
     }
 
-    if (raw < hwdata->axis_min[axis]) {
-        hwdata->axis_min[axis] = raw;
+    /* median of the last three readings */
+    int *h = hw->hist[axis];
+    h[0] = h[1];
+    h[1] = h[2];
+    h[2] = raw;
+    if (hw->nhist[axis] < 3) {
+        hw->nhist[axis]++;
     }
-    if (raw > hwdata->axis_max[axis]) {
-        hwdata->axis_max[axis] = raw;
-    }
+    int v = hw->nhist[axis] < 3 ? raw : Median3(h[0], h[1], h[2]);
 
-    if (!hwdata->calibrated) {
-        hwdata->axis_center[axis] = raw;
-        /* Consider calibrated once we've seen some range on either axis */
-        if ((hwdata->axis_max[0] - hwdata->axis_min[0]) > 20 ||
-            (hwdata->axis_max[1] - hwdata->axis_min[1]) > 20) {
-            hwdata->calibrated = true;
+    /* centre: the median of the first few readings, taken as the stick rests */
+    if (hw->axis_center[axis] < 0) {
+        hw->center_samples[axis][hw->ncenter[axis]++] = raw;
+        if (hw->ncenter[axis] < CENTER_SAMPLES) {
+            return false;
         }
+        int sorted[CENTER_SAMPLES];
+        SDL_memcpy(sorted, hw->center_samples[axis], sizeof(sorted));
+        for (int i = 1; i < CENTER_SAMPLES; i++)
+            for (int j = i; j > 0 && sorted[j - 1] > sorted[j]; j--) {
+                int t = sorted[j]; sorted[j] = sorted[j - 1]; sorted[j - 1] = t;
+            }
+        hw->axis_center[axis] = sorted[CENTER_SAMPLES / 2];
+    }
+    int c = hw->axis_center[axis];
+
+    /* widen the range only for an extreme seen twice running */
+    if (v < hw->axis_min[axis]) {
+        if (hw->pending_min[axis] >= 0 && SDL_abs(v - hw->pending_min[axis]) <= 30) {
+            hw->axis_min[axis] = SDL_max(v, 0);
+        }
+        hw->pending_min[axis] = v;
+    } else {
+        hw->pending_min[axis] = -1;
+    }
+    if (v > hw->axis_max[axis]) {
+        if (hw->pending_max[axis] >= 0 && SDL_abs(v - hw->pending_max[axis]) <= 30) {
+            hw->axis_max[axis] = v;
+        }
+        hw->pending_max[axis] = v;
+    } else {
+        hw->pending_max[axis] = -1;
     }
 
-    range = hwdata->axis_max[axis] - hwdata->axis_min[axis];
-    if (range < 10) {
-        range = 10; /* avoid division issues */
+    /* each side of the centre scaled on its own, so an off-centre stick
+       still reaches both ends */
+    Sint64 value;
+    if (v < c) {
+        int span = SDL_max(c - hw->axis_min[axis], 10);
+        value = -((Sint64)(c - v) * 32768) / span;
+    } else {
+        int span = SDL_max(hw->axis_max[axis] - c, 10);
+        value = ((Sint64)(v - c) * 32767) / span;
     }
-
-    /* Map to -32768..32767 */
-    centered = raw - hwdata->axis_center[axis];
-    return (Sint16)SDL_clamp(((Sint64)centered * 65535) / range, -32768, 32767);
+    *out = (Sint16)SDL_clamp(value, -32768, 32767);
+    return true;
 }
 
 static bool DOS_JoystickInit(void)
@@ -168,13 +228,13 @@ static bool DOS_JoystickOpen(SDL_Joystick *joystick, SDL_JoystickDevice *device)
         return false;
     }
 
-    hwdata->axis_min[0] = INT_MAX;
-    hwdata->axis_min[1] = INT_MAX;
-    hwdata->axis_max[0] = 0;
-    hwdata->axis_max[1] = 0;
-    hwdata->axis_center[0] = 0;
-    hwdata->axis_center[1] = 0;
-    hwdata->calibrated = false;
+    for (int axis = 0; axis < 2; axis++) {
+        hwdata->axis_center[axis] = -1;
+        hwdata->axis_min[axis] = AXIS_STD_MIN_US;
+        hwdata->axis_max[axis] = AXIS_STD_MAX_US;
+        hwdata->pending_min[axis] = -1;
+        hwdata->pending_max[axis] = -1;
+    }
 
     joystick->hwdata = hwdata;
     joystick->naxes = 2;
@@ -212,14 +272,12 @@ static void DOS_JoystickUpdate(SDL_Joystick *joystick)
 
     ReadGameportAxes(&axis_x, &axis_y);
 
-    if (axis_x >= 0) {
-        Sint16 cal_x = CalibrateAxis(axis_x, hwdata, 0);
-        SDL_SendJoystickAxis(0, joystick, 0, cal_x);
+    Sint16 value;
+    if (CalibrateAxis(axis_x, hwdata, 0, &value)) {
+        SDL_SendJoystickAxis(0, joystick, 0, value);
     }
-
-    if (axis_y >= 0) {
-        Sint16 cal_y = CalibrateAxis(axis_y, hwdata, 1);
-        SDL_SendJoystickAxis(0, joystick, 1, cal_y);
+    if (CalibrateAxis(axis_y, hwdata, 1, &value)) {
+        SDL_SendJoystickAxis(0, joystick, 1, value);
     }
 }
 

@@ -127,8 +127,14 @@ What is here:
     only advances when IRQ0 reaches the real-mode handler; under a
     hypervisor such as vmdos on real hardware that can stall while the
     program runs, freezing SDL_GetTicks() and hanging SDL_Delay(). A 486
-    (no TSC) still uses uclock(). The Makefile compiles the files SDL's own
-    build uses for DJGPP.
+    (no TSC) still uses uclock(). Also src/joystick/dos/SDL_sysjoystick.c:
+    gameport axes are timed with that clock (in microseconds) instead of
+    uclock(), each axis reports the median of its last three readings, the
+    centre is the median of the first five, and the range (starting at a
+    standard stick's 24-1124 us) only widens when a new extreme is seen
+    twice running; one bad reading (which uclock() produced under vmdos)
+    used to wreck the calibration and send the stick haywire. The Makefile
+    compiles the files SDL's own build uses for DJGPP.
   * sdl3-config/ -- SDL_build_config.h and SDL_revision.h, which SDL's CMake
     would generate; made once for DJGPP.
   * cwsdpmi/ -- CWSDPMI r7 by Charles W. Sandmann (binaries, source and
