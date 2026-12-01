@@ -942,7 +942,8 @@ int main(int argc, char** argv)
         return -1;
     }
 
-    // A game on the command line; without one, the game browser opens
+    // A game on the command line; without one, the game browser opens here,
+    // before the main loop, the same way as when the game can't be loaded
     if (argc >= 2)
     {
         if (!host.loadGame(argv[1]))
@@ -950,6 +951,10 @@ int main(int argc, char** argv)
             gui.openGameBrowser();
             gui.showMessage("Error", std::string("Couldn't load ") + argv[1]);
         }
+    }
+    else
+    {
+        gui.openGameBrowser();
     }
 
     STARTUP_STEP("main loop");
