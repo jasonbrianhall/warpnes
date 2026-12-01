@@ -70,7 +70,9 @@ inline double dist(uint32_t a, uint32_t b) { return g_dist(a, b); }
 inline bool eq(uint32_t a, uint32_t b) { return dist(a, b) < kEqualColorTolerance; }
 
 inline uint32_t mix(uint32_t dst, uint32_t src, double alpha) {
-    auto lerp = [alpha](int d, int s) { return (int)std::lround(d + (s - d) * alpha); };
+    // + 0.5 rather than std::lround, which DJGPP's C library doesn't have
+    // (the value is 0-255, so it rounds the same)
+    auto lerp = [alpha](int d, int s) { return (int)(d + (s - d) * alpha + 0.5); };
     return 0xFF000000u | (lerp(chR(dst), chR(src)) << 16) | (lerp(chG(dst), chG(src)) << 8) | lerp(chB(dst), chB(src));
 }
 
