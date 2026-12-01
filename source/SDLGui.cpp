@@ -507,7 +507,23 @@ public:
         place();
         window(x, y, w, h, title);
         text(x + 6, y + 15, fitText(path, w - 12, true), C_TEXT);
-        list.x = x + 4; list.y = y + 26; list.w = w - 8; list.h = h - 26 - 20;
+
+        // search box: always takes the typing
+        text(x + 6, y + 29, "Search:", C_TEXT);
+        sx = x + 6 + 7 * CHAR_W + 4; sy = y + 26; sw = x + w - 4 - sx; sh = 13;
+        fill(sx, sy, sw, sh, C_WHITE);
+        bevel(sx, sy, sw, sh, false);
+        bool blink = (now / 400) % 2;
+        int room = sw - 6 - (filter.empty() ? 0 : 10);
+        if (filter.empty()) {
+            if (blink) text(sx + 3, sy + 3, "_", C_TEXT);
+            text(sx + 3 + CHAR_W, sy + 3, fitText("type part of a name", room - CHAR_W), C_GRAY);
+        } else {
+            text(sx + 3, sy + 3, fitText(filter + (blink ? "_" : " "), room, true), C_TEXT);
+            text(sx + sw - 9, sy + 3, "x", C_GRAY);   // click to clear
+        }
+
+        list.x = x + 4; list.y = y + 42; list.w = w - 8; list.h = h - 42 - 20;
         list.count = (int)entries.size();
         list.bound();
         list.draw([&](int i, uint16_t& color) {
@@ -526,16 +542,10 @@ public:
         cancelBtn.set(x + w - 56, y + h - 17, 52, "Cancel");
         openBtn.draw(openBtn.hit(mx(), my()));
         cancelBtn.draw(cancelBtn.hit(mx(), my()));
-        if (filter.empty()) {
-            char info[48];
-            snprintf(info, sizeof(info), "%d games", games);
-            text(x + 6, y + h - 14, info, C_GRAY);
-        } else {
-            // what has been typed so far (Esc clears it)
-            bool blink = (now / 400) % 2;
-            std::string s = "Find:" + filter + (blink ? "_" : " ");
-            text(x + 6, y + h - 14, fitText(s, w - 112 - 10, true), C_TEXT);
-        }
+        char info[48];
+        if (filter.empty()) snprintf(info, sizeof(info), "%d games", games);
+        else snprintf(info, sizeof(info), "%d of %d games", games, totalGames);
+        text(x + 6, y + h - 14, info, C_GRAY);
     }
 
     DialogResult handle(const GuiEvent& e, uint32_t now) override
@@ -545,6 +555,7 @@ public:
                 if (e.button != 1) break;
                 if (openBtn.hit(e.x, e.y)) return activate();
                 if (cancelBtn.hit(e.x, e.y)) return DialogResult::Close;
+                if (!filter.empty() && inside(e.x, e.y, sx + sw - 12, sy, 12, sh)) { setFilter(""); break; }
                 if (list.mouseDown(e.x, e.y)) {
                     int r = list.rowAt(e.x, e.y);
                     if (r >= 0) {
@@ -596,6 +607,8 @@ private:
     std::vector<Entry> entries;  // what the list shows (all, or the search matches)
     std::string path;
     std::string filter;          // typed search text
+    int totalGames = 0;
+    int sx = 0, sy = 0, sw = 0, sh = 0;   // search box
     ListBox list;
     Button openBtn, cancelBtn;
     int games = 0;
@@ -706,7 +719,7 @@ private:
         path = p;
         filter.clear();
         entries = all;
-        games = (int)files.size();
+        games = totalGames = (int)files.size();
         list.sel = 0;
         list.scroll = 0;
         if (!isRoot(p) && all.size() > 1) list.sel = 1;  // first entry after [..]
