@@ -942,19 +942,19 @@ int main(int argc, char** argv)
         return -1;
     }
 
-    // A game on the command line; without one, the game browser opens here,
-    // before the main loop, the same way as when the game can't be loaded
-    if (argc >= 2)
-    {
-        if (!host.loadGame(argv[1]))
-        {
-            gui.openGameBrowser();
-            gui.showMessage("Error", std::string("Couldn't load ") + argv[1]);
-        }
-    }
-    else
+    // A game on the command line. Without one, start exactly as if one had
+    // been given that can't be loaded: the same steps, the game browser and a
+    // message box over it (on MS-DOS, starting with no argument could hang
+    // on some machines, while a bad argument never did)
+    bool noGame = argc < 2;
+    std::string game = noGame ? std::string("") : std::string(argv[1]);
+    if (!host.loadGame(game))
     {
         gui.openGameBrowser();
+        if (noGame)
+            gui.showMessage("Load Game", "Choose a game to play.");
+        else
+            gui.showMessage("Error", "Couldn't load " + game);
     }
 
     STARTUP_STEP("main loop");
