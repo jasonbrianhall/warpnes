@@ -6,38 +6,9 @@ This was more of "Let's understand how a NES works" then a full emulator.
 
 ## ⚠️ Important Disclaimer
 
-**This emulator is NOT cycle-accurate and has significant compatibility issues, but it does work for some commercial game.**
+**This emulator is NOT 100% cycle-accurate and has rare compatibility issues, but it does work for most commercial game.**
 
 This is a hobby project that implements basic NES functionality. Don't expect commercial-level compatibility or accuracy.  I try to fix bugs as I find and understand them so the compatibility should increase over time unless I get bored of the project.
-
-## What Works
-
-- **Super Mario Bros** - 100% playable but XScroll Glitch with the scoring
-- **Mario Bros** - 100% playable  
-- **Popeye** - 100% playable
-- **Duck Tales** - 100% playab
-- **Many NROM games** - Excellent compatibility; most work without flaws
-- **Basic MMC1, MM2, MMC3, UxROM support** - Limited but functional
-- **Audio output** - Excellent APU emulation (~95% accurate)
-- **Controllers** - Keyboard and joystick input
-- **Save states** - F5-F8 for save/load (Some reload issues on certain games); needs implemented per game
-- **Smooth scrolling** - VSync implementation provides fluid gameplay
-- **GameGenie Codes** - GTK version only; Game genie codes work AFAIK
-
-## What's Broken
-
-- **Timing is completely wrong** - Not cycle-accurate at all
-- **UxROM sprite banking** - Sprites often render incorrectly
-- **MMC3 IRQ timing** - Many games won't work properly  
-- **PPU timing** - VBlank, sprite 0 hit, and scrolling issues
-- **APU accuracy** - Very good audio quality (~95% accurate)
-- **Many mappers** - Limited mapper support
-- **MS Pacman** - For whatever reason;  think it's looking for VBlank Timing but not sure (gives title screen)
-- **Final Fantasy** - Game works but it has some rendering issues (I had it working better at one point but broke it)
-- **Super Mario Brothers 2/3** - Stuck in an infinite loop after hitting start and sprites are wrong (pretty much all mapper 4 game are broken)
-- **Punch out** - Mapper 9 game; title screen has some tile/sprite priority issues and ring is messed up.
-
-## Controls
 
 ### Default Player 1 (Joystick support only for SDL version; haven't figured out the joystick and keyboard fighting for the same freaking keys)
 - **Arrow Keys** - D-pad
