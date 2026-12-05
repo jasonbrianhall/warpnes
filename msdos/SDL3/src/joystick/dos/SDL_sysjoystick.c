@@ -42,7 +42,15 @@
 #define GAMEPORT_BUTTON4 0x80 /* bit 7 */
 
 static Uint64 dos_joystick_next_poll_ns = 0;
-#define DOS_JOYSTICK_POLL_INTERVAL_NS SDL_MS_TO_NS(16) /* ~60 Hz is plenty for a 2-axis gameport stick */
+/* WarpNES-DOS: at most one read per frame, but never skip a frame. This
+   was 16 ms, as long as a 60 Hz frame: the main loop paces frames in whole
+   milliseconds (16 or 17 ms apart, give or take the timer), so any frame a
+   little early found the last read under 16 ms old and kept the stale
+   state. A sixth to a quarter of frames went without a read, and up to
+   34 ms between reads: the pad felt sluggish and short taps got lost.
+   Half a frame lets every frame read it, and still stops SDL's repeated
+   event pumps within one frame from reading it again. */
+#define DOS_JOYSTICK_POLL_INTERVAL_NS SDL_MS_TO_NS(8)
 
 /* WarpNES-DOS: steadier axis readings, especially under a hypervisor.
 
@@ -69,10 +77,12 @@ static Uint64 dos_joystick_next_poll_ns = 0;
    is taken when the clock falls, as Gravis's own drivers, ZSNES and Linux's
    grip.c do. The packet, once aligned on its framing (bits 18-22 set, bits
    4, 9, 14, 17 and 23 clear), bit 0 first, 1 = pressed:
-     0 Start  1 Select  2 R2  3 Y  5 L2  6 A  7 B  8 X  10 L1  11 R1
+     0 Select  1 Start  2 R2  3 Y  5 L2  6 A  7 B  8 X  10 L1  11 R1
      12 up  13 down  15 right  16 left
    SDL buttons 0-9 are A B X Y L1 R1 L2 R2 Select Start, as vmdos numbers
    a USB pad's buttons 1-10; the D-pad is axes 0 and 1 (full or centre).
+   Select is bit 0 and Start bit 1, as on a real pad (ZSNES and GRiP-duino
+   agree; Linux's grip.c has the two names the other way round).
    Edges are waited for read by read with no fixed rate: under vmdos the
    stream moves on with each read of the port, not with time. */
 
@@ -81,7 +91,7 @@ static Uint64 dos_joystick_next_poll_ns = 0;
 #define GRIP_FRAME 0x7C0000
 #define GRIP_BUTTONS 10
 
-static const Uint8 grip_button_bit[GRIP_BUTTONS] = { 6, 7, 8, 3, 10, 11, 5, 2, 1, 0 };
+static const Uint8 grip_button_bit[GRIP_BUTTONS] = { 6, 7, 8, 3, 10, 11, 5, 2, 0, 1 };
 
 /* Reads one packet from the pad whose clock is port bit `shift` (4: A, 6: B).
    Gives up when no clock edge comes for 1 ms and 500 reads (no pad), or
@@ -350,7 +360,7 @@ static void DOS_JoystickUpdate(SDL_Joystick *joystick)
     }
 
     if (hwdata->grip_shift) {
-        /* a packet takes a few ms on a real pad; ~60 Hz is plenty */
+        /* a packet takes a few ms on a real pad: once a frame (see above) */
         Uint32 packet;
         now = SDL_GetTicksNS();
         if (now < hwdata->next_poll_ns) {
