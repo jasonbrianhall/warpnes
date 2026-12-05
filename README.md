@@ -16,7 +16,8 @@ This is a hobby project that implements basic NES functionality. Don't expect co
 - **X** - B button
 - **[** - Select
 - **]** - Start
-
+- **V** - Turbo A
+- **C** - Turbo B
 
 
 ### Default Player 2  
@@ -25,6 +26,12 @@ This is a hobby project that implements basic NES functionality. Don't expect co
 - **G** - B button  
 - **O** - Select
 - **P** - Start
+- **M** - Turbo A
+- **N** - Turbo B
+
+Turbo A/B press and release A or B by themselves while held (30, 15, 10 or 7.5 times a second, set per player in Input > Player 1/2). On a joystick they default to buttons 3 and 2 (X and Y on a SNES-style pad).
+
+The DOS SDL build also reads a **Gravis GamePad Pro** in GrIP mode (one or two, joystick A and B), all ten buttons, including under vmdos with `gravis=A`; see `msdos/README.md`.
 
 ### Hotkeys
 - **ESC** - Menu

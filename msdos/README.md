@@ -29,7 +29,8 @@ Requirements:
     emulator runs in VGA mode 13h, 256 colours.
   * Optional: Sound Blaster (1.x/2.0, Pro, 16) or compatible, with the BLASTER
     environment variable set (e.g. `SET BLASTER=A220 I7 D1 H5 T6`).
-  * Optional: gameport joystick.
+  * Optional: gameport joystick, or one or two Gravis GamePad Pros in GrIP
+    mode (see Joysticks below).
 
 
 Video modes
@@ -54,8 +55,27 @@ Keys
 ----
 
 The same as the SDL build elsewhere. Default controls: arrows, X = A,
-Z = B, [ = Select, ] = Start; player 2 on WASD / K / J / U / I; the first
-two joysticks for players 1 and 2. Change them in the Input menu.
+Z = B, [ = Select, ] = Start, V = Turbo A, C = Turbo B; player 2 on
+WASD / K / J / U / I, M = Turbo A, N = Turbo B; the first two joysticks for
+players 1 and 2. Change them in the Input menu.
+
+Turbo A and Turbo B press and release A or B by themselves while held;
+the speed (30, 15, 10 or 7.5 presses a second) is set per player in the
+Input menu.
+
+
+Joysticks
+---------
+
+An analog gameport stick on joystick A (buttons 1-4). Or a Gravis GamePad
+Pro with its switch on GrIP, on joystick A or B (two on a Y cable, one per
+player): all ten buttons and the D-pad, read digitally. It's found at
+startup; `SET WARPNES_GRIP=0` skips the check. Its buttons are numbered
+0 A, 1 B, 2 X, 3 Y, 4 L1, 5 R1, 6 L2, 7 R2, 8 Select, 9 Start, so the
+defaults give NES A on its B, NES B on its A, Turbo A on Y, Turbo B on X,
+Select and Start on its own. Under vmdos, `gravis=A` (or `gravis=AB`, or G
+in VMJOY) makes a USB pad a GamePad Pro; with a SNES-style pad, NES A and
+B land on the pad's A and B, and Turbo A and B on its X and Y.
 
 Light-gun games (Duck Hunt, Hogan's Alley, Wild Gunman, ...) use the mouse
 as the Zapper: move it to aim, left button to fire. Input > Zapper is Auto
@@ -85,7 +105,8 @@ without stopping the game.
   Video > Display Mode  switch between the VESA/VGA modes the card has
   Input > Player 1/2    keys and joystick buttons: click a button (or move
                      to it with the arrows and press Enter), then press the
-                     key or joystick button; right-click or Del clears it
+                     key or joystick button; right-click or Del clears it.
+                     Turbo speed: click to step through the rates
 
 The display mode, controls and game folder are kept in WARPNES.INI next to
 WARPNES.EXE (the WARPNES_VIDEO variable still overrides the mode).
@@ -133,7 +154,12 @@ What is here:
     centre is the median of the first five, and the range (starting at a
     standard stick's 24-1124 us) only widens when a new extreme is seen
     twice running; one bad reading (which uclock() produced under vmdos)
-    used to wreck the calibration and send the stick haywire. The Makefile
+    used to wreck the calibration and send the stick haywire. The same file
+    reads Gravis GamePad Pros in GrIP mode: the 24-bit packet each streams
+    on its two button lines (A: port bits 4 clock, 5 data; B: 6, 7), a bit
+    taken when the clock falls, as ZSNES and Linux's grip.c read it, and
+    waited for read by read rather than timed, since under vmdos the stream
+    moves on with each read of the port. The Makefile
     compiles the files SDL's own build uses for DJGPP.
   * sdl3-config/ -- SDL_build_config.h and SDL_revision.h, which SDL's CMake
     would generate; made once for DJGPP.

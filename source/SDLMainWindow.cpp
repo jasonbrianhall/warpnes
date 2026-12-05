@@ -878,6 +878,7 @@ static void mainLoop()
         {
             const Uint8* keys = SDL_GetKeyboardState(NULL);
             bool p1[NES_BUTTONS], p2[NES_BUTTONS];
+            input.nextFrame();   // turbo A/B
             input.read(0, keys, p1);
             input.read(1, keys, p2);
             // $4016 reads player 1 of controller 1, $4017 player 2 of controller 2
