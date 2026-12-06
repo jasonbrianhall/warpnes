@@ -77,10 +77,11 @@ static Uint64 dos_joystick_next_poll_ns = 0;
    is taken when the clock falls, as Gravis's own drivers, ZSNES and Linux's
    grip.c do. The packet, once aligned on its framing (bits 18-22 set, bits
    4, 9, 14, 17 and 23 clear), bit 0 first, 1 = pressed:
-     0 Select  1 Start  2 R2  3 Y  5 L2  6 A  7 B  8 X  10 L1  11 R1
+     0 Select  1 Start  2 R2  3 blue  5 L2  6 green  7 yellow  8 red  10 L1  11 R1
      12 up  13 down  15 right  16 left
-   SDL buttons 0-9 are A B X Y L1 R1 L2 R2 Select Start, as vmdos numbers
-   a USB pad's buttons 1-10; the D-pad is axes 0 and 1 (full or centre).
+   SDL buttons 0-9 are yellow green red blue (bottom, right, left, top, as
+   ZSNES's defaults place them) L1 R1 L2 R2 Select Start, as vmdos sends a
+   USB pad's buttons 1-10, so they keep a USB pad's numbers; the D-pad is axes 0 and 1 (full or centre).
    Select is bit 0 and Start bit 1, as on a real pad (ZSNES and GRiP-duino
    agree; Linux's grip.c has the two names the other way round).
    Edges are waited for read by read with no fixed rate: under vmdos the
@@ -91,7 +92,7 @@ static Uint64 dos_joystick_next_poll_ns = 0;
 #define GRIP_FRAME 0x7C0000
 #define GRIP_BUTTONS 10
 
-static const Uint8 grip_button_bit[GRIP_BUTTONS] = { 6, 7, 8, 3, 10, 11, 5, 2, 0, 1 };
+static const Uint8 grip_button_bit[GRIP_BUTTONS] = { 7, 6, 8, 3, 10, 11, 5, 2, 0, 1 };
 
 /* Reads one packet from the pad whose clock is port bit `shift` (4: A, 6: B).
    Gives up when no clock edge comes for 1 ms and 500 reads (no pad), or

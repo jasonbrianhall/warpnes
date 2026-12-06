@@ -71,9 +71,10 @@ An analog gameport stick on joystick A (buttons 1-4). Or a Gravis GamePad
 Pro with its switch on GrIP, on joystick A or B (two on a Y cable, one per
 player): all ten buttons and the D-pad, read digitally. It's found at
 startup; `SET WARPNES_GRIP=0` skips the check. Its buttons are numbered
-0 A, 1 B, 2 X, 3 Y, 4 L1, 5 R1, 6 L2, 7 R2, 8 Select, 9 Start, so the
-defaults give NES A on its B, NES B on its A, Turbo A on Y, Turbo B on X,
-Select and Start on its own. Under vmdos, `gravis=A` (or `gravis=AB`, or G
+0 yellow (bottom), 1 green (right), 2 red (left), 3 blue (top), 4 L1,
+5 R1, 6 L2, 7 R2, 8 Select, 9 Start, so the defaults give NES A on green,
+NES B on yellow, Turbo A on blue, Turbo B on red, Select and Start on its
+own. Under vmdos, `gravis=A` (or `gravis=AB`, or G
 in VMJOY) makes a USB pad a GamePad Pro; with a SNES-style pad, NES A and
 B land on the pad's A and B, and Turbo A and B on its X and Y.
 
