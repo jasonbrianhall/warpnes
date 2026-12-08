@@ -549,7 +549,7 @@ APU::APU()
     sequencerCycle = 0;
 
     cycleRemainder = 0.0;
-    sampleClock = 0.0;
+    sampleClock = 0;
     pulse1Sum = pulse2Sum = triangleSum = noiseSum = dmcSum = 0;
     sumCycles = 0;
 
@@ -592,13 +592,6 @@ void APU::setMemoryReader(std::function<uint8_t(uint16_t)> reader)
     dmc->read = std::move(reader);
 }
 
-static inline float lookup(const float* table, float index)
-{
-    int i = (int)index;
-    float f = index - (float)i;
-    return table[i] + f * (table[i + 1] - table[i]);
-}
-
 /**
  * Mix the channels' average outputs since the last sample. Averaging over
  * the whole sample period (a box filter) instead of point sampling keeps
@@ -609,13 +602,33 @@ float APU::mixAverage()
     if (sumCycles == 0)
         return 0.0f;
     float inv = 1.0f / (float)sumCycles;
-    float pulse = (float)(pulse1Sum + pulse2Sum) * inv;
-    float tnd = (float)(3 * triangleSum + 2 * noiseSum + dmcSum) * inv;
+    // Table index and fraction by integer division: a float-to-int cast
+    // costs two FPU control-word changes on x87 (no SSE on DOS)
+    uint32_t pulseSum = (uint32_t)(pulse1Sum + pulse2Sum);
+    uint32_t tndSum = (uint32_t)(3 * triangleSum + 2 * noiseSum + dmcSum);
+    uint32_t pi = pulseSum / sumCycles, ti = tndSum / sumCycles;
+    float pf = (float)(pulseSum - pi * sumCycles) * inv;
+    float tf = (float)(tndSum - ti * sumCycles) * inv;
     float ext = expansionSum * inv;
     pulse1Sum = pulse2Sum = triangleSum = noiseSum = dmcSum = 0;
     expansionSum = 0.0f;
     sumCycles = 0;
-    return lookup(pulseTable, pulse) + lookup(tndTable, tnd) + ext;
+    return pulseTable[pi] + pf * (pulseTable[pi + 1] - pulseTable[pi]) +
+           tndTable[ti] + tf * (tndTable[ti + 1] - tndTable[ti]) + ext;
+}
+
+// Round to nearest. On x87 (DOS builds: no SSE) a C cast to int changes the
+// FPU control word twice, which is slow; fistp uses the default rounding
+// (to nearest) as it is.
+static inline int roundToInt(float v)
+{
+#if defined(__i386__) && !defined(__SSE_MATH__)
+    int r;
+    __asm__("fistpl %0" : "=m"(r) : "t"(v) : "st");
+    return r;
+#else
+    return (int)lrintf(v);
+#endif
 }
 
 void APU::pushSample(float value)
@@ -627,7 +640,7 @@ void APU::pushSample(float value)
     hpPrevOut = hp;
     lpPrevOut += lpCoeff * (hp - lpPrevOut);
 
-    int s = (int)(lpPrevOut * 255.0f + (lpPrevOut >= 0 ? 0.5f : -0.5f));
+    int s = roundToInt(lpPrevOut * 255.0f);
     if (s > 127) s = 127;
     if (s < -128) s = -128;
 
@@ -759,7 +772,9 @@ void APU::run(uint32_t cycles)
         lpCoeff = dt / (lpRC + dt);
         filterRate = audioRate;
     }
-    double cyclesPerSample = effectiveClock() / audioRate;
+    // Sample timing in fixed point (1/2^32 of a CPU cycle): the per-step
+    // double-to-int conversions were slow on x87 (DOS)
+    int64_t cyclesPerSample = (int64_t)(effectiveClock() / audioRate * 4294967296.0);
 
 #ifndef __DJGPP__
     std::lock_guard<std::mutex> lock(bufferMutex);
@@ -770,9 +785,9 @@ void APU::run(uint32_t cycles)
     // stretch in between.
     while (cycles > 0)
     {
-        uint32_t toSample = (uint32_t)sampleClock;
-        if ((double)toSample < sampleClock) toSample++;
-        if (toSample == 0) toSample = 1;
+        // Whole cycles to the next sample, rounded up (at least 1)
+        uint32_t toSample = sampleClock > 0
+            ? (uint32_t)((uint64_t)(sampleClock + 0xFFFFFFFFll) >> 32) : 1;
 
         uint32_t n = cycles;
         if (toSample < n) n = toSample;
@@ -788,12 +803,12 @@ void APU::run(uint32_t cycles)
             dmcSum += dmc->advance(n);
             if (expansion) expansionSum += expansion(n);
             sumCycles += n;
-            sampleClock -= n;
+            sampleClock -= (int64_t)n << 32;
             sequencerCycle += n;
             cycles -= n;
         }
 
-        if (sampleClock <= 0.0)
+        if (sampleClock <= 0)
         {
             pushSample(mixAverage());
             sampleClock += cyclesPerSample;

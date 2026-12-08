@@ -119,6 +119,7 @@ PPU::PPU(WarpNES& engine) :
     memset(palette, 0, sizeof(palette));
     memset(nametable, 0, sizeof(nametable));
     memset(oam, 0, sizeof(oam));
+    oamGen++;
     sprite0Hit = false;
     sprite0HitX = -1;
     // Set default background color (usually black)
@@ -258,6 +259,23 @@ uint8_t PPU::peekCHR(int index)
 int PPU::spriteHeight() const
 {
     return (ppuCtrl & 0x20) ? 16 : 8;
+}
+
+// Bit sets of the sprites on each visible line: a sprite at Y covers lines
+// Y+1 .. Y+height; Y >= $EF is off screen
+void PPU::buildLineSprites(int height)
+{
+    memset(lineSprites, 0, sizeof(lineSprites));
+    for (int i = 0; i < 64; i++) {
+        int y = oam[i * 4];
+        if (y >= 0xEF) continue;
+        uint32_t bit = 1u << (i & 31);
+        int half = i >> 5;
+        int end = y + 1 + height;
+        if (end > 240) end = 240;
+        for (int line = y + 1; line < end; line++) lineSprites[line][half] |= bit;
+    }
+    lineSpritesKey = oamGen * 2u + (height == 16 ? 1u : 0u);
 }
 
 // Address of the low bitplane for a given sprite row (row already flipped,
@@ -745,6 +763,8 @@ void PPU::writeDMA(uint8_t page)
         // DON'T increment oamAddress here!
     }
     
+    oamGen++;
+
     // DMA cycles
     addCycles(513 * 3);
 }
@@ -778,6 +798,7 @@ void PPU::writeRegister(uint16_t address, uint8_t value)
     case 0x2004:
         oam[oamAddress] = value;
         oamAddress++;
+        oamGen++;
         break;
         
     // PPUSCROLL
@@ -1391,15 +1412,15 @@ void PPU::renderScanline(int scanline, int mapper) {
         // pattern fetches for the first 8 sprites on a line; only those
         // fetches are visible to the mapper (matters for MMC2 latches).
         int height = spriteHeight();
+        uint32_t key = oamGen * 2u + (height == 16 ? 1u : 0u);
+        if (key != lineSpritesKey) buildLineSprites(height);
         int fetched = 0;
         engine.setMMC5SpriteFetch(true);
-        for (int spriteIndex = 0; spriteIndex < 64; spriteIndex++) {
-            uint8_t spriteY = oam[spriteIndex * 4];
-            // On this line: spriteY + 1 <= scanline < spriteY + 1 + height,
-            // as one unsigned compare
-            bool onLine = (unsigned)(scanline - spriteY - 1) < (unsigned)height;
-            // Sprites not on this line draw nothing and fetch nothing
-            if (!onLine || spriteY >= 0xEF) continue;
+        // Sprites on this line in OAM order (0 first); the others draw
+        // nothing and fetch nothing
+        for (int half = 0; half < 2; half++)
+        for (uint32_t bits = lineSprites[scanline][half]; bits; bits &= bits - 1) {
+            int spriteIndex = half * 32 + __builtin_ctz(bits);
             bool realFetch = fetched < 8;
             if (realFetch) fetched++;
             uint8_t attributes = oam[spriteIndex * 4 + 2];

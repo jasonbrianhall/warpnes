@@ -73,7 +73,7 @@ public:
 
     // Setter methods for load state
     void setVRAM(uint8_t* data) { memcpy(nametable, data, 2048); }
-    void setOAM(uint8_t* data) { memcpy(oam, data, 256); }
+    void setOAM(uint8_t* data) { memcpy(oam, data, 256); oamGen++; }
     void setPaletteRAM(uint8_t* data);
 
     void setControl(uint8_t val) { ppuCtrl = val; }
@@ -201,6 +201,13 @@ private:
 
     uint8_t nametable[4096]; /**< CIRAM (2 KB) plus 2 KB for four-screen boards. */
     uint8_t oam[256]; /**< Sprite memory. */
+    // Which sprites are on each scanline, as bit sets (bit n: sprite n), so
+    // drawing a line visits only its sprites instead of testing all 64.
+    // Rebuilt when OAM or the sprite height changed (oamGen / lineSpritesKey).
+    uint32_t oamGen = 1;
+    uint32_t lineSpritesKey = 0;
+    uint32_t lineSprites[240][2];
+    void buildLineSprites(int height);
     // PPU Address control
     uint16_t currentAddress; /**< Loopy "v": VRAM address, also the scroll position while rendering. */
     uint16_t tempAddress;    /**< Loopy "t": scroll/address latch written by $2000/$2005/$2006. */

@@ -351,7 +351,13 @@ BasicConfigurationOption<bool> Configuration::audioEnabled(
  * Audio frequency, in Hz
  */
 BasicConfigurationOption<int> Configuration::audioFrequency(
+#ifdef __DJGPP__
+    // DOS: half the work for the APU, SDL's format conversion and the Sound
+    // Blaster (or DOSBox emulating one); the NES sound needs no more
+    "audio.frequency", 22050
+#else
     "audio.frequency", 48000
+#endif
 );
 
 /**

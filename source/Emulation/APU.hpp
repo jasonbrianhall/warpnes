@@ -115,7 +115,7 @@ private:
 
     // Timing / resampling
     double cycleRemainder;      /**< Fractional CPU cycles carried between frames */
-    double sampleClock;         /**< CPU cycles still needed for the next sample */
+    int64_t sampleClock;        /**< CPU cycles still needed for the next sample, in 1/2^32 cycles */
     uint32_t pulse1Sum;         /**< Channel outputs summed over the current sample */
     uint32_t pulse2Sum;
     uint32_t triangleSum;
