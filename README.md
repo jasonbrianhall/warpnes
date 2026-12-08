@@ -33,11 +33,15 @@ Turbo A/B press and release A or B by themselves while held (30, 15, 10 or 7.5 t
 
 The DOS SDL build also reads a **Gravis GamePad Pro** in GrIP mode (one or two, joystick A and B), all ten buttons, including under vmdos with `gravis=A`; see `msdos/README.md`.
 
+The mouse pointer hides while you play and comes back when you move the mouse.
+
 ### Hotkeys
 - **ESC** - Menu
 - **F5-F8** - Save states (Shift+F5-F8 to load)
 - **Ctrl+R** - Reset game
 - **Ctrl+P** - Pause
+- **Ctrl+= / Ctrl+-** - Volume up / down (apart from the system volume; also in the Sound menu)
+- **Ctrl+M** - Mute
 - **F11** - Fullscreen toggle (Linux only)
 - **Alt+X** - Quit
 
@@ -60,6 +64,8 @@ make
 ```bash
 make
 ```
+
+To give the window another title than WarpNES: `make linux-sdl TITLE="My NES"` (any build target).
 
 Their is also a make help for building other versions.
 

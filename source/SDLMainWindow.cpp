@@ -26,6 +26,7 @@
 #include "Emulation/WarpNES.hpp"
 #include "Emulation/ControllerSDL.hpp"
 #include "Configuration.hpp"
+#include "Volume.hpp"
 #include "Constants.hpp"
 #include "SDLCacheScaling.hpp"
 #include "SDLGui.hpp"
@@ -59,6 +60,13 @@ static bool running = true;
 static bool paused = false;
 
 // Zapper (light gun, port 2), aimed with the mouse
+static int volumePercent = 100;          // warpnes.ini [sound] volume, 0-100
+static bool soundMuted = false;          // [sound] mute
+static volatile int audioGain = 256;     // read by the audio callback (0-256)
+// Keys pressed with Ctrl (shortcuts such as Ctrl+M): kept from the game until
+// they are let go, so a shortcut doesn't also press a button (M is Turbo A)
+static const int KEY_COUNT = 512;
+static bool shortcutHeld[KEY_COUNT];
 static int zapperSetting = 0;            // 0 auto, 1 on, 2 off (warpnes.ini [input] zapper)
 static bool zapperLightGunGame = false;  // the loaded game is a known light-gun game
 static int mousePicX = -1, mousePicY = -1; // mouse in picture coordinates (-1: none yet)
@@ -120,6 +128,7 @@ static void audioCallback(void* userdata, uint8_t* buffer, int len)
     if (smbEngine != nullptr)
     {
         smbEngine->audioCallback(buffer, len);
+        applyVolumeS8(buffer, len, audioGain);
     }
     else
     {
@@ -351,6 +360,23 @@ public:
     }
     bool zapperActive() override { return smbEngine && zapperWanted(); }
 
+    int volume() override { return volumePercent; }
+    void setVolume(int v) override
+    {
+        volumePercent = std::max(0, std::min(100, v));
+        if (volumePercent > 0) soundMuted = false;   // turning it up unmutes
+        saveSound();
+    }
+    bool muted() override { return soundMuted; }
+    void setMuted(bool on) override { soundMuted = on; saveSound(); }
+    void saveSound()
+    {
+        audioGain = volumeGain(volumePercent, soundMuted);
+        settings.setInt("sound", "volume", volumePercent);
+        settings.setInt("sound", "mute", soundMuted ? 1 : 0);
+        saveSettings();
+    }
+
 #ifdef __DJGPP__
     int videoModeCount() override { return dos_mode_count(); }
     std::string videoModeName(int index) override
@@ -467,6 +493,9 @@ static bool initialize()
     input.load(settings);
     zapperSetting = settings.getInt("input", "zapper", 0);
     if (zapperSetting < 0 || zapperSetting > 2) zapperSetting = 0;
+    volumePercent = std::max(0, std::min(100, settings.getInt("sound", "volume", 100)));
+    soundMuted = settings.getInt("sound", "mute", 0) != 0;
+    audioGain = volumeGain(volumePercent, soundMuted);
 
     // Initialize SDL with joystick support
     STARTUP_STEP("SDL_Init");
@@ -691,6 +720,16 @@ static void hotkey(int sc, bool ctrl, bool shift)
     if (ctrl && sc == SDL_SCANCODE_R) { host.resetGame(); return; }
     if (ctrl && sc == SDL_SCANCODE_P) { paused = !paused; return; }
     if (ctrl && sc == SDL_SCANCODE_G) { if (smbEngine) gui.openGameGenie(); return; }
+    if (ctrl && (sc == SDL_SCANCODE_EQUALS || sc == SDL_SCANCODE_KP_PLUS ||
+                 sc == SDL_SCANCODE_MINUS || sc == SDL_SCANCODE_KP_MINUS || sc == SDL_SCANCODE_M)) {
+        if (sc == SDL_SCANCODE_M) host.setMuted(!host.muted());
+        else host.setVolume(host.volume() + ((sc == SDL_SCANCODE_EQUALS || sc == SDL_SCANCODE_KP_PLUS) ? 10 : -10));
+        char msg[32];
+        if (host.muted()) snprintf(msg, sizeof(msg), "Sound muted");
+        else snprintf(msg, sizeof(msg), "Volume %d%%", host.volume());
+        gui.showToast(msg, Gui::TOAST_SOUND, SDL_GetTicks());
+        return;
+    }
     if (sc >= SDL_SCANCODE_F5 && sc <= SDL_SCANCODE_F8) {
         int slot = sc - SDL_SCANCODE_F5 + 1;
         if (shift) host.loadState(slot); else host.saveState(slot);
@@ -782,7 +821,10 @@ static void handleEvent(const SDL_Event& event, uint32_t now)
         // Alt+X quits, even with the menu open
         if ((mod & KMOD_ALT) && sc == SDL_SCANCODE_X) { running = false; break; }
         if (gui.active()) gui.handle(ge, now);
-        else if (!event.key.repeat) hotkey(sc, ge.ctrl, ge.shift);
+        else if (!event.key.repeat) {
+            if (ge.ctrl && sc >= 0 && sc < KEY_COUNT) shortcutHeld[sc] = true;
+            hotkey(sc, ge.ctrl, ge.shift);
+        }
         break;
     }
 
@@ -876,7 +918,14 @@ static void mainLoop()
 
         if (smbEngine && !gui.active() && !paused)
         {
-            const Uint8* keys = SDL_GetKeyboardState(NULL);
+            int keyCount = 0;
+            const Uint8* sdlKeys = (const Uint8*)SDL_GetKeyboardState(&keyCount);
+            static Uint8 keys[KEY_COUNT];
+            for (int k = 0; k < KEY_COUNT; k++) {
+                Uint8 down = k < keyCount ? sdlKeys[k] : 0;
+                if (!down) shortcutHeld[k] = false;
+                keys[k] = shortcutHeld[k] ? 0 : down;
+            }
             bool p1[NES_BUTTONS], p2[NES_BUTTONS];
             input.nextFrame();   // turbo A/B
             input.read(0, keys, p1);

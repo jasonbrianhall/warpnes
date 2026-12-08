@@ -6,7 +6,12 @@
 # Compiler settings
 CXX_LINUX = g++
 CXX_WIN = x86_64-w64-mingw32-g++
-CXXFLAGS_COMMON = -s -fpermissive
+CXXFLAGS_COMMON = -s -fpermissive $(TITLE_FLAG)
+
+# Window title (default WarpNES): make linux-sdl TITLE="My NES"
+TITLE ?=
+TITLE_C := $(subst ",\",$(subst \,\\,$(TITLE)))
+TITLE_FLAG := $(if $(TITLE),'-DAPP_TITLE="$(subst ','\'',$(TITLE_C))"')
 
 # Debug flags
 DEBUG_FLAGS = -g -DDEBUG
@@ -157,6 +162,15 @@ TARGET_WIN_NSF_DEBUG = warpnes-nsf_debug.exe
 
 # Build directories
 BUILD_DIR = build
+
+# The title is compiled into the front ends: a different TITLE rebuilds them.
+# The stamp is only rewritten (and so only newer) when the title changes.
+TITLE_STAMP := $(BUILD_DIR)/.title
+.PHONY: FORCE
+TITLE_USERS = $(foreach d,$(BUILD_DIR_LINUX_SDL) $(BUILD_DIR_WIN_SDL) $(BUILD_DIR_LINUX_SDL_DEBUG) $(BUILD_DIR_WIN_SDL_DEBUG),\
+                 $(foreach v,sdl win.sdl sdl.debug win.sdl.debug,$(d)/source/SDLMainWindow.$(v).o)) \
+               $(foreach d,$(BUILD_DIR_LINUX_GTK4) $(BUILD_DIR_WIN_GTK4) $(BUILD_DIR_LINUX_GTK4_DEBUG) $(BUILD_DIR_WIN_GTK4_DEBUG),\
+                 $(foreach v,gtk4 win.gtk4 gtk4.debug win.gtk4.debug,$(d)/source/GTKMainWindow.$(v).o))
 BUILD_DIR_LINUX_SDL = $(BUILD_DIR)/linux-sdl
 BUILD_DIR_WIN_SDL = $(BUILD_DIR)/windows-sdl
 BUILD_DIR_LINUX_ALLEGRO = $(BUILD_DIR)/linux-allegro
@@ -195,6 +209,12 @@ $(shell mkdir -p $(BUILD_DIR_LINUX_SDL)/source/Emulation $(BUILD_DIR_LINUX_SDL)/
 # Default target - build Allegro versions for Linux (unchanged for compatibility)
 .PHONY: all
 all: linux-sdl linux-allegro linux-gtk4 linux-nsf
+
+FORCE:
+$(TITLE_STAMP): FORCE
+	@mkdir -p $(BUILD_DIR)
+	@printf '%s' '$(subst ','\'',$(TITLE))' | cmp -s - $@ 2>/dev/null || printf '%s' '$(subst ','\'',$(TITLE))' > $@
+$(TITLE_USERS): $(TITLE_STAMP)
 
 # Main build targets
 .PHONY: linux

@@ -9,6 +9,7 @@
 #include "Configuration.hpp"
 #include "Constants.hpp"
 #include "XBRZScaler.hpp"
+#include "Volume.hpp"
 
 // NES runs at ~60.0988 frames per second (NTSC)
 static const gint64 NES_FRAME_US = 16639;
@@ -128,6 +129,8 @@ GTKMainWindow::GTKMainWindow()
     : app(nullptr), gameGenie(nullptr),
       window(nullptr), main_vbox(nullptr), view(nullptr), menubar(nullptr), status_label(nullptr),
       osd_label(nullptr), osd_timeout_id(0),
+      volume_percent(100), sound_muted(false), audio_gain(256), audio_is_s8(true),
+      cursor_timeout_id(0), cursor_hidden(false), last_mouse_x(-1), last_mouse_y(-1),
       nes_framebuffer(nullptr), rgba_framebuffer(nullptr), frame_texture(nullptr),
       texture_width(256), texture_height(240),
       current_resolution_index(0), custom_width(800), custom_height(600),
@@ -162,6 +165,7 @@ GTKMainWindow::GTKMainWindow()
 
 GTKMainWindow::~GTKMainWindow() {
     if (osd_timeout_id) g_source_remove(osd_timeout_id);
+    if (cursor_timeout_id) g_source_remove(cursor_timeout_id);
     shutdown();
     if (frame_texture) g_object_unref(frame_texture);
     if (prescaled_texture) g_object_unref(prescaled_texture);
@@ -195,6 +199,10 @@ void GTKMainWindow::on_activate(GtkApplication*, gpointer user_data) {
     self->load_key_mappings();
     self->load_video_settings();
     self->create_widgets();
+    // the saved volume, without the on-screen notice
+    self->audio_gain = volumeGain(self->volume_percent, self->sound_muted);
+    if (GAction* a = g_action_map_lookup_action(G_ACTION_MAP(self->window), "mute"))
+        g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(self->sound_muted));
     self->init_audio();
 
     gtk_window_maximize(GTK_WINDOW(self->window));
@@ -228,6 +236,7 @@ void GTKMainWindow::init_audio() {
     if (SDL_OpenAudio(&desiredSpec, &obtainedSpec) < 0) {
         printf("WARNING: Could not open audio: %s\n", SDL_GetError());
     } else {
+        audio_is_s8 = obtainedSpec.format == AUDIO_S8;
         SDL_PauseAudio(0);
         printf("Audio initialized successfully\n");
     }
@@ -237,6 +246,7 @@ void GTKMainWindow::audio_callback(void* userdata, uint8_t* buffer, int len) {
     GTKMainWindow* self = static_cast<GTKMainWindow*>(userdata);
     if (self && self->engine && self->game_running && !self->game_paused) {
         self->engine->audioCallback(buffer, len);
+        if (self->audio_is_s8) applyVolumeS8(buffer, len, self->audio_gain);
     } else {
         memset(buffer, 0, len);
     }
@@ -350,7 +360,7 @@ void GTKMainWindow::shutdown() {
 // ---------------------------------------------------------------------------
 void GTKMainWindow::create_widgets() {
     window = gtk_application_window_new(app);
-    gtk_window_set_title(GTK_WINDOW(window), "WarpNES");
+    gtk_window_set_title(GTK_WINDOW(window), APP_TITLE);
     gtk_window_set_default_size(GTK_WINDOW(window), 1024, 1000);
     g_signal_connect(window, "close-request", G_CALLBACK(on_close_request), this);
     g_signal_connect(window, "notify::is-active", G_CALLBACK(on_window_active_changed), this);
@@ -383,6 +393,9 @@ void GTKMainWindow::create_widgets() {
     gtk_widget_set_hexpand(view_overlay, TRUE);
     gtk_widget_set_vexpand(view_overlay, TRUE);
     gtk_overlay_set_child(GTK_OVERLAY(view_overlay), view);
+    GtkEventController* motion = gtk_event_controller_motion_new();
+    g_signal_connect(motion, "motion", G_CALLBACK(on_view_motion), this);
+    gtk_widget_add_controller(view, motion);
 
     osd_label = gtk_label_new("");
     gtk_widget_set_halign(osd_label, GTK_ALIGN_CENTER);
@@ -401,7 +414,8 @@ void GTKMainWindow::create_widgets() {
         "  box-shadow: 0 2px 8px rgba(0,0,0,0.5); }"
         ".warpnes-osd.save  { background-color: rgba(0, 120, 45, 0.88); }"
         ".warpnes-osd.load  { background-color: rgba(0, 80, 170, 0.88); }"
-        ".warpnes-osd.error { background-color: rgba(176, 0, 0, 0.88); }";
+        ".warpnes-osd.error { background-color: rgba(176, 0, 0, 0.88); }"
+        ".warpnes-osd.sound { background-color: rgba(96, 64, 144, 0.88); }";
 #if GTK_CHECK_VERSION(4, 12, 0)
     gtk_css_provider_load_from_string(css, osd_css);
 #else
@@ -434,6 +448,9 @@ void GTKMainWindow::create_menubar() {
         {"filters", action_filters, nullptr, nullptr, nullptr, {0}},
         {"fullscreen", action_fullscreen, nullptr, nullptr, nullptr, {0}},
         {"about", action_about, nullptr, nullptr, nullptr, {0}},
+        {"volume-up", action_volume_up, nullptr, nullptr, nullptr, {0}},
+        {"volume-down", action_volume_down, nullptr, nullptr, nullptr, {0}},
+        {"mute", action_mute, nullptr, "false", nullptr, {0}},
     };
     g_action_map_add_action_entries(G_ACTION_MAP(window), entries, G_N_ELEMENTS(entries), this);
 
@@ -447,6 +464,12 @@ void GTKMainWindow::create_menubar() {
     gtk_application_set_accels_for_action(app, "win.reset", reset_accels);
     gtk_application_set_accels_for_action(app, "win.pause", pause_accels);
     gtk_application_set_accels_for_action(app, "win.fullscreen", fullscreen_accels);
+    const char* volume_up_accels[] = {"<Control>equal", "<Control>plus", "<Control>KP_Add", nullptr};
+    const char* volume_down_accels[] = {"<Control>minus", "<Control>KP_Subtract", nullptr};
+    const char* mute_accels[] = {"<Control>m", nullptr};
+    gtk_application_set_accels_for_action(app, "win.volume-up", volume_up_accels);
+    gtk_application_set_accels_for_action(app, "win.volume-down", volume_down_accels);
+    gtk_application_set_accels_for_action(app, "win.mute", mute_accels);
 
     GMenu* bar = g_menu_new();
 
@@ -471,6 +494,12 @@ void GTKMainWindow::create_menubar() {
     g_menu_append(options_menu, "F_ullscreen", "win.fullscreen");
     g_menu_append_submenu(bar, "_Options", G_MENU_MODEL(options_menu));
 
+    GMenu* sound_menu = g_menu_new();
+    g_menu_append(sound_menu, "Volume _Up", "win.volume-up");
+    g_menu_append(sound_menu, "Volume _Down", "win.volume-down");
+    g_menu_append(sound_menu, "_Mute", "win.mute");
+    g_menu_append_submenu(bar, "_Sound", G_MENU_MODEL(sound_menu));
+
     GMenu* help_menu = g_menu_new();
     g_menu_append(help_menu, "_About", "win.about");
     g_menu_append_submenu(bar, "_Help", G_MENU_MODEL(help_menu));
@@ -481,6 +510,7 @@ void GTKMainWindow::create_menubar() {
     g_object_unref(game_section);
     g_object_unref(game_menu);
     g_object_unref(options_menu);
+    g_object_unref(sound_menu);
     g_object_unref(help_menu);
     g_object_unref(bar);
 }
@@ -835,6 +865,71 @@ gboolean GTKMainWindow::hide_osd_cb(gpointer user_data) {
     GTKMainWindow* self = static_cast<GTKMainWindow*>(user_data);
     self->osd_timeout_id = 0;
     if (self->osd_label) gtk_widget_set_visible(self->osd_label, FALSE);
+    return G_SOURCE_REMOVE;
+}
+
+// ---------------------------------------------------------------------------
+// Sound volume (apart from the system's)
+// ---------------------------------------------------------------------------
+void GTKMainWindow::set_volume(int percent, bool muted) {
+    volume_percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    sound_muted = muted;
+    audio_gain = volumeGain(volume_percent, sound_muted);
+    if (window) {
+        GAction* a = g_action_map_lookup_action(G_ACTION_MAP(window), "mute");
+        if (a) g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(sound_muted));
+    }
+    char osd[48];
+    if (sound_muted) snprintf(osd, sizeof(osd), "\U0001F507  Sound muted");
+    else snprintf(osd, sizeof(osd), "\U0001F50A  Volume %d%%", volume_percent);
+    show_osd(osd, "sound");
+    set_status_message(osd + 5);   // without the icon
+    save_video_settings();
+}
+
+void GTKMainWindow::action_volume_up(GSimpleAction*, GVariant*, gpointer user_data) {
+    GTKMainWindow* self = static_cast<GTKMainWindow*>(user_data);
+    self->set_volume(self->volume_percent + 10, false);   // turning it up unmutes
+}
+
+void GTKMainWindow::action_volume_down(GSimpleAction*, GVariant*, gpointer user_data) {
+    GTKMainWindow* self = static_cast<GTKMainWindow*>(user_data);
+    self->set_volume(self->volume_percent - 10, self->sound_muted);
+}
+
+void GTKMainWindow::action_mute(GSimpleAction*, GVariant*, gpointer user_data) {
+    GTKMainWindow* self = static_cast<GTKMainWindow*>(user_data);
+    self->set_volume(self->volume_percent, !self->sound_muted);
+}
+
+// ---------------------------------------------------------------------------
+// Mouse pointer: shown when it moves, hidden over the picture after 2.5 s
+// still while a game is running (menus and dialogs keep their own pointer)
+// ---------------------------------------------------------------------------
+void GTKMainWindow::on_view_motion(GtkEventControllerMotion*, double x, double y, gpointer user_data) {
+    GTKMainWindow* self = static_cast<GTKMainWindow*>(user_data);
+    // GTK also reports "motion" when the picture moves under a still pointer
+    if (x == self->last_mouse_x && y == self->last_mouse_y) return;
+    self->last_mouse_x = x;
+    self->last_mouse_y = y;
+    if (self->cursor_hidden) {
+        gtk_widget_set_cursor(self->view, nullptr);
+        self->cursor_hidden = false;
+    }
+    if (self->cursor_timeout_id) g_source_remove(self->cursor_timeout_id);
+    self->cursor_timeout_id = g_timeout_add(2500, hide_cursor_cb, self);
+}
+
+gboolean GTKMainWindow::hide_cursor_cb(gpointer user_data) {
+    GTKMainWindow* self = static_cast<GTKMainWindow*>(user_data);
+    self->cursor_timeout_id = 0;
+    if (self->engine && self->game_running && !self->game_paused) {
+        gtk_widget_set_cursor_from_name(self->view, "none");
+        self->cursor_hidden = true;
+    } else {
+        // paused or no game: look again later
+        self->cursor_timeout_id = g_timeout_add(2500, hide_cursor_cb, self);
+    }
     return G_SOURCE_REMOVE;
 }
 
@@ -1582,6 +1677,11 @@ void GTKMainWindow::load_video_settings() {
                 if (strcmp(value, "nearest") == 0) smoothing = Smoothing::NEAREST;
                 else if (strcmp(value, "bilinear") == 0) smoothing = Smoothing::BILINEAR;
                 else smoothing = Smoothing::SHARP_BILINEAR;
+            } else if (strcmp(key, "volume") == 0) {
+                volume_percent = atoi(value);
+                if (volume_percent < 0 || volume_percent > 100) volume_percent = 100;
+            } else if (strcmp(key, "mute") == 0) {
+                sound_muted = strcmp(value, "true") == 0;
             } else if (strcmp(key, "filter") == 0) {
                 int f = atoi(value);
                 if (f >= (int)FilterType::NONE && f <= (int)FilterType::XBRZ4X) setFilter(static_cast<FilterType>(f));
@@ -1610,6 +1710,8 @@ void GTKMainWindow::save_video_settings() {
     fprintf(file, "smoothing=%s\n", smoothing == Smoothing::NEAREST ? "nearest" :
                                       smoothing == Smoothing::BILINEAR ? "bilinear" : "sharp");
     fprintf(file, "filter=%d\n", (int)current_filter);
+    fprintf(file, "volume=%d\n", volume_percent);
+    fprintf(file, "mute=%s\n", sound_muted ? "true" : "false");
     if (!last_rom_dir.empty()) fprintf(file, "last_rom_dir=%s\n", last_rom_dir.c_str());
     fclose(file);
 }

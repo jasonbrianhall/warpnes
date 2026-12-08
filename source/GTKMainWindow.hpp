@@ -85,6 +85,24 @@ private:
     GtkWidget* osd_label;     // save/load notice over the picture
     guint osd_timeout_id;
 
+    // Sound: volume apart from the system's (video_settings.cfg volume/mute)
+    int volume_percent;
+    bool sound_muted;
+    volatile int audio_gain;  // 0-256, read by the audio callback
+    bool audio_is_s8;         // the device took AUDIO_S8 (else the gain isn't applied)
+    void set_volume(int percent, bool muted);
+    static void action_volume_up(GSimpleAction*, GVariant*, gpointer);
+    static void action_volume_down(GSimpleAction*, GVariant*, gpointer);
+    static void action_mute(GSimpleAction*, GVariant*, gpointer);
+
+    // Mouse pointer: hidden over the picture while playing once the mouse
+    // has been still for a few seconds
+    guint cursor_timeout_id;
+    bool cursor_hidden;
+    double last_mouse_x, last_mouse_y;
+    static void on_view_motion(GtkEventControllerMotion*, double x, double y, gpointer);
+    static gboolean hide_cursor_cb(gpointer);
+
     // Frame data
     uint16_t* nes_framebuffer;    // Raw NES data (RGB565)
     uint32_t* rgba_framebuffer;   // Converted 0xAARRGGBB

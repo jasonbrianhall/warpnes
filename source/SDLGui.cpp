@@ -1145,7 +1145,7 @@ private:
 class AboutDialog : public GuiDialog
 {
 public:
-    AboutDialog(Gui& g) : GuiDialog(g, "About WarpNES", 232, 180) {}
+    AboutDialog(Gui& g) : GuiDialog(g, "About WarpNES", 232, 190) {}
     void draw(uint32_t) override
     {
         place();
@@ -1158,6 +1158,7 @@ public:
             "Ctrl+R      Reset",
             "Ctrl+P      Pause",
             "Ctrl+G      Game Genie codes",
+            "Ctrl+= -  M Volume up/down, mute",
             "F5-F8       Save state 1-4",
             "Shift+F5-F8 Load state 1-4",
 #ifndef __DJGPP__
@@ -1304,6 +1305,7 @@ enum MenuId {
     M_LOAD1, M_LOAD2, M_LOAD3, M_LOAD4,
     M_VIDEO, M_SCALE, M_SMOOTH, M_FILTER,
     M_INPUT1, M_INPUT2, M_ZAPPER,
+    M_VOLUP, M_VOLDOWN, M_MUTE,
     M_GAMEGENIE,
     M_ABOUT
 };
@@ -1333,6 +1335,10 @@ static const std::vector<Menu>& menus()
                      { "Smoothing", "", M_SMOOTH },
                      { "Filter", "", M_FILTER } } },
 #endif
+        { "Sound", { { "Volume Up", "Ctrl+=", M_VOLUP },
+                     { "Volume Down", "Ctrl+-", M_VOLDOWN },
+                     { nullptr, nullptr, 0 },
+                     { "Mute", "Ctrl+M", M_MUTE } } },
         { "Input", { { "Player 1...", "", M_INPUT1 }, { "Player 2...", "", M_INPUT2 },
                      { nullptr, nullptr, 0 },
                      { "Zapper (mouse)", "", M_ZAPPER } } },
@@ -1350,6 +1356,12 @@ static const char* itemKeys(const MenuItem& it, GuiHost& host)
         const char* v = host.videoOption(it.id - M_SCALE);
         return v ? v : "";
     }
+    if (it.id == M_VOLUP) {
+        static char pct[8];
+        snprintf(pct, sizeof(pct), "%d%%", host.volume());
+        return pct;
+    }
+    if (it.id == M_MUTE) return host.muted() ? "On" : "Off";
     if (it.id == M_ZAPPER) {
         switch (host.zapperSetting()) {
             case 1: return "On";
@@ -1360,10 +1372,13 @@ static const char* itemKeys(const MenuItem& it, GuiHost& host)
     return it.keys;
 }
 
+// Space between menu titles on the bar (six menus and "Paused" in 256 pixels)
+static const int MENU_GAP = 10;
+
 static int menuTitleX(int menu)
 {
     int x = 4;
-    for (int i = 0; i < menu; i++) x += textWidth(menus()[i].title) + 12;
+    for (int i = 0; i < menu; i++) x += textWidth(menus()[i].title) + MENU_GAP;
     return x;
 }
 
@@ -1428,20 +1443,22 @@ bool Gui::toastShowing(uint32_t now) const
     return toastOn && now - toastStart < TOAST_MS;
 }
 
-// 9x9 icons: floppy disk (save), arrow out of a tray (load), X (error)
-static const char* const toastIcons[3][9] = {
+// 9x9 icons: floppy disk (save), arrow out of a tray (load), X (error), speaker (volume)
+static const char* const toastIcons[4][9] = {
     { "#######..", "#.###.#.#", "#.###.#.#", "#.....#.#", "#########",
       "#.......#", "#.#####.#", "#.......#", "#########" },
     { "....#....", "...###...", "..#####..", "....#....", "....#....",
       "#...#...#", "#.......#", "#.......#", "#########" },
     { "#.......#", ".#.....#.", "..#...#..", "...#.#...", "....#....",
       "...#.#...", "..#...#..", ".#.....#.", "#.......#" },
+    { "....#....", "...##..#.", "#####...#", "#####.#.#", "#####.#.#",
+      "#####.#.#", "#####...#", "...##..#.", "....#...." },
 };
 
 void Gui::drawToast(uint32_t now)
 {
     uint32_t age = now - toastStart;
-    static const uint16_t colors[3] = { rgb(0, 112, 40), rgb(0, 72, 160), C_ACCENT };
+    static const uint16_t colors[4] = { rgb(0, 112, 40), rgb(0, 72, 160), C_ACCENT, rgb(96, 64, 144) };
     uint16_t bg = colors[toastKind];
 
     int tw = textWidth(toastText);
@@ -1472,7 +1489,7 @@ void Gui::menuBox(int menu, int& x, int& y, int& w, int& h) const
         if (!it.label) continue;
         labelW = std::max(labelW, textWidth(it.label));
         // settings shown on the right: room for the longest value
-        const char* widest = it.id == M_ZAPPER ? "Auto: off"
+        const char* widest = it.id == M_ZAPPER ? "Auto: off" : it.id == M_VOLUP ? "100%"
                            : (it.id >= M_SCALE && it.id <= M_FILTER) ? "Sharp bilinear" : it.keys;
         keysW = std::max(keysW, textWidth(widest));
     }
@@ -1489,7 +1506,7 @@ int Gui::menuAt(int x, int y) const
     if (y < top || y >= top + BAR_H) return -1;
     for (size_t i = 0; i < menus().size(); i++) {
         int tx = menuTitleX((int)i) - 4;
-        if (x >= tx && x < tx + textWidth(menus()[i].title) + 12) return (int)i;
+        if (x >= tx && x < tx + textWidth(menus()[i].title) + MENU_GAP) return (int)i;
     }
     return -1;
 }
@@ -1536,6 +1553,13 @@ void Gui::runMenuItem(int menu, int item)
         case M_SCALE: case M_SMOOTH: case M_FILTER:
             // next choice; the menu stays open to show it
             host.cycleVideoOption(it.id - M_SCALE);
+            openMenu = menu;
+            hotItem = item;
+            break;
+        case M_VOLUP: case M_VOLDOWN: case M_MUTE:
+            // the menu stays open, showing the new volume
+            if (it.id == M_MUTE) host.setMuted(!host.muted());
+            else host.setVolume(host.volume() + (it.id == M_VOLUP ? 10 : -10));
             openMenu = menu;
             hotItem = item;
             break;
@@ -1688,7 +1712,12 @@ void Gui::draw(uint16_t* pixels, int w, int h, int y0, int y1, uint32_t now, int
                 text(tx, top + 2, menus()[i].title, C_TEXT);
             }
         }
-        if (barOpen && host.gameLoaded()) text(w - textWidth("Paused") - 4, top + 2, "Paused", C_ACCENT);
+        if (barOpen && host.gameLoaded()) {
+            // right-aligned, or after the last title if the bar is too short
+            int last = (int)menus().size() - 1;
+            int after = menuTitleX(last) + textWidth(menus()[last].title) + 4;
+            text(std::max(after, w - textWidth("Paused") - 2), top + 2, "Paused", C_ACCENT);
+        }
     }
 
     if (barOpen && openMenu >= 0) {

@@ -6,9 +6,11 @@
 #define CONSTANTS_HPP
 
 /**
- * Application title.
+ * Application title (the window's); the Makefile's TITLE=... sets another.
  */
+#ifndef APP_TITLE
 #define APP_TITLE "WarpNES"
+#endif
 
 /**
  * Configuration file name.
