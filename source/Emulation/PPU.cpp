@@ -3,6 +3,18 @@
 #include "PPU.hpp"
 #include "Mappers.hpp"
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+// Count trailing zeros; caller guarantees x != 0
+static inline int ctz32(uint32_t x) {
+    unsigned long idx;
+    _BitScanForward(&idx, x);
+    return (int)idx;
+}
+#else
+static inline int ctz32(uint32_t x) { return __builtin_ctz(x); }
+#endif
+
 std::vector<FlipCacheEntry> PPU::g_flipCache;
 std::unordered_map<uint32_t, size_t> PPU::g_flipCacheIndex;
 PPU::ScalingCache PPU::g_scalingCache;
@@ -1420,7 +1432,7 @@ void PPU::renderScanline(int scanline, int mapper) {
         // nothing and fetch nothing
         for (int half = 0; half < 2; half++)
         for (uint32_t bits = lineSprites[scanline][half]; bits; bits &= bits - 1) {
-            int spriteIndex = half * 32 + __builtin_ctz(bits);
+            int spriteIndex = half * 32 + ctz32(bits);
             bool realFetch = fetched < 8;
             if (realFetch) fetched++;
             uint8_t attributes = oam[spriteIndex * 4 + 2];
