@@ -519,6 +519,9 @@ private:
   int nmiDelay;       // Cycles until NMI triggers
 
   uint64_t masterCycles;
+  // PPU dots the CPU is ahead (-) or behind (+), kept from frame to frame:
+  // a frame isn't a whole number of CPU cycles (89341.5 dots / 3)
+  int cpuCycleDebt = 0;
 
   void catchUpPPU();
   void checkPendingInterrupts();

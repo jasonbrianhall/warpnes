@@ -906,7 +906,6 @@ void WarpNES::updateCycleAccurate() {
       (totalCycles / (TOTAL_SCANLINES * CYCLES_PER_SCANLINE / CPU_DIVIDER)) %
           2 ==
       0;
-  int cpuCycleDebt = 0;
 
   // The mapper can't change during a frame; look these up once
   const int mapperNum = nesHeader.mapper;
@@ -1113,6 +1112,7 @@ void WarpNES::reset() {
   regSP = 0xFF;
   regP = 0x24;
   totalCycles = frameCycles = 0;
+  cpuCycleDebt = 0;
   createExtMapper();
   if (nesHeader.mapper == 1) {
     // Reset MMC1 state properly

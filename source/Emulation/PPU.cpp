@@ -346,7 +346,17 @@ uint8_t PPU::readRegister(uint16_t address)
 case 0x2002: // PPUSTATUS
 {
     uint8_t status = ppuStatus;
-    
+
+    // The CPU runs each instruction at the dot it starts on, but lda/bit
+    // $2002 read on their last (4th) CPU cycle, 9 dots later. One that starts
+    // in the last 3 CPU cycles before VBlank (line 241, dot 1) sees the flag,
+    // and the NMI comes after it. Games that wait for VBlank with NMI on and
+    // an NMI handler longer than VBlank (Battle Chess) only get out this way.
+    if ((currentScanline == 240 && currentCycle >= 341 + 1 - 9) ||
+        (currentScanline == 241 && currentCycle < 1)) {
+        status |= 0x80;
+    }
+
     if (sprite0Hit) {
         status |= 0x40;
     }
