@@ -1,0 +1,38 @@
+       0 start
+       1 configuration
+      97 SDL_Init
+      98 SDL_Init core
+     100 SDL_Init video
+     157 SDL_Init audio
+     161 SDL_Init joystick
+     171 SDL_Init gamecontroller
+     172 video mode
+     215 audio
+     216 SDL_OpenAudio
+     219 SDL_PauseAudio
+     220 joysticks
+     222 initialize done
+     223 load game
+     350 game browser
+     351 message
+     352 main loop
+     352 frame 0: events
+     354 frame 0: emulate
+     354 frame 0: draw and present
+     452 frame 0: wait
+     452 frame 1: events
+     453 frame 1: emulate
+     453 frame 1: draw and present
+     495 frame 1: wait
+     495 frame 2: events
+     496 frame 2: emulate
+     496 frame 2: draw and present
+     523 frame 2: wait
+     523 frame 3: events
+     524 frame 3: emulate
+     524 frame 3: draw and present
+     552 frame 3: wait
+     552 frame 4: events
+     553 frame 4: emulate
+     553 frame 4: draw and present
+     580 frame 4: wait
