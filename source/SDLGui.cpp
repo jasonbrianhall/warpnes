@@ -1457,10 +1457,10 @@ public:
             "Ctrl+P      Pause",
             "Ctrl+G      Game Genie codes",
             "Ctrl+= -  M Volume up/down, mute",
-            "F5-F8       Save state 1-4",
-            "Shift+F5-F8 Load state 1-4",
+            "F5-F8       Save state (Shift: load)",
             "Backspace   Rewind menu (pad L1)",
             "\\           Back 5 seconds (pad R1)",
+            "Tab (hold)  Fast forward",
 #ifndef __DJGPP__
             "F11         Full screen",
 #endif
@@ -1598,7 +1598,7 @@ private:
 // ---------------------------------------------------------------- menus
 enum MenuId {
     M_LOAD = 1, M_EXIT,
-    M_RESET, M_PAUSE, M_AUTORESUME, M_SAVEPICK, M_LOADPICK,
+    M_RESET, M_PAUSE, M_AUTORESUME, M_FFSPEED, M_SAVEPICK, M_LOADPICK,
     M_VIDEO, M_SCALE, M_SMOOTH, M_FILTER,
     M_INPUT1, M_INPUT2, M_ZAPPER,
     M_VOLUP, M_VOLDOWN, M_MUTE,
@@ -1615,6 +1615,7 @@ static const std::vector<Menu>& menus()
         { "File", { { "Load Game...", "Ctrl+O", M_LOAD }, { nullptr, nullptr, 0 }, { "Exit", "", M_EXIT } } },
         { "Game", { { "Reset", "Ctrl+R", M_RESET },
                     { "Resume at Start", "", M_AUTORESUME },
+                    { "Fast Forward (Tab)", "", M_FFSPEED },
                     { nullptr, nullptr, 0 },
                     { "Save State...", "F5-F8", M_SAVEPICK },
                     { "Load State...", "Sh+F5-F8", M_LOADPICK },
@@ -1660,6 +1661,13 @@ static const char* itemKeys(const MenuItem& it, GuiHost& host)
     }
     if (it.id == M_MUTE) return host.muted() ? "On" : "Off";
     if (it.id == M_AUTORESUME) return host.autoResume() ? "On" : "Off";
+    if (it.id == M_FFSPEED) {
+        static char ff[16];
+        int v = host.fastForwardSpeed();
+        if (v <= 0) return "Max";
+        snprintf(ff, sizeof(ff), "%dx", v);
+        return ff;
+    }
     if (it.id == M_ZAPPER) {
         switch (host.zapperSetting()) {
             case 1: return "On";
@@ -1730,7 +1738,7 @@ void Gui::showMessage(const std::string& title, const std::string& text)
 
 bool Gui::visible(uint32_t now) const
 {
-    return barOpen || dialog || pendingMessage || pausedLabel || toastShowing(now) ||
+    return barOpen || dialog || pendingMessage || pausedLabel || !ffLabel.empty() || toastShowing(now) ||
            (mouseSeen && now - lastMouseMove < 2500);
 }
 
@@ -1869,6 +1877,14 @@ void Gui::runMenuItem(int menu, int item)
             openMenu = menu;
             hotItem = item;
             break;
+        case M_FFSPEED: {
+            // 2x -> 3x -> 4x -> Max -> 2x; the menu stays open to show it
+            int v = host.fastForwardSpeed();
+            host.setFastForwardSpeed(v <= 0 ? 2 : (v >= 4 ? 0 : v + 1));
+            openMenu = menu;
+            hotItem = item;
+            break;
+        }
         case M_AUTORESUME:
             // the menu stays open to show it
             host.setAutoResume(!host.autoResume());
@@ -2069,6 +2085,19 @@ void Gui::draw(uint16_t* pixels, int w, int h, int y0, int y1, uint32_t now, int
         int lx = (w - lw) / 2, ly = (top + bottom) / 2 - 6;
         fill(lx, ly, lw, 12, C_TITLE);
         text(lx + 4, ly + 2, "PAUSED", C_WHITE);
+    }
+
+    // Fast forward: "3x" or "Max" in a badge in the corner while it runs
+    if (!ffLabel.empty() && !barOpen) {
+        int bw = 4 + 9 + 3 + textWidth(ffLabel) + 4, bh = 12;
+        int bx = w - bw - 4, by = top + 4 + (recentMouse ? BAR_H : 0);
+        fill(bx, by, bw, bh, C_TITLE);
+        for (int r = 0; r < 7; r++) {   // two arrowheads
+            int len = r < 4 ? r + 1 : 7 - r;
+            hline(bx + 4, by + 2 + r, len, C_WHITE);
+            hline(bx + 9, by + 2 + r, len, C_WHITE);
+        }
+        text(bx + 16, by + 2, ffLabel, C_WHITE);
     }
 
     if (toastShowing(now)) drawToast(now);

@@ -65,9 +65,15 @@ static InputConfig input;
 static RewindHistory rewindHistory;
 static std::vector<uint16_t> rewindNowThumb;   // the screen when the rewind menu opened
 static bool rewindWaitRelease = false;         // after the menu: buttons ignored until let go
+static bool rewindMenuPressed = false, rewindQuickPressed = false;   // seen as events (quick taps)
 // Resume at start ([general] auto_resume): the game is saved to slot 0 when
 // quitting or switching games and loaded from it when opened again
 static bool autoResumeOn = true;
+// Fast forward while Tab (or [input] fast_forward_joy, a button of player
+// 1's joystick) is held: [general] fast_forward_speed 2-4 times, 0 = as
+// fast as it goes
+static int ffSpeed = 3;
+static int ffJoyButton = -1;
 static void autoSave();
 static bool autoLoad();
 static bool running = true;
@@ -353,6 +359,13 @@ public:
     long long slotSavedAt[5] = {};
     std::vector<uint16_t> slotThumb[5];
     void quit() override { running = false; }
+    int fastForwardSpeed() override { return ffSpeed; }
+    void setFastForwardSpeed(int v) override
+    {
+        ffSpeed = v;
+        settings.setInt("general", "fast_forward_speed", v);
+        saveSettings();
+    }
     bool autoResume() override { return autoResumeOn; }
     void setAutoResume(bool on) override
     {
@@ -630,6 +643,9 @@ static bool initialize()
     volumePercent = std::max(0, std::min(100, settings.getInt("sound", "volume", 100)));
     soundMuted = settings.getInt("sound", "mute", 0) != 0;
     autoResumeOn = settings.getInt("general", "auto_resume", 1) != 0;
+    ffSpeed = settings.getInt("general", "fast_forward_speed", 3);
+    if (ffSpeed != 0 && (ffSpeed < 2 || ffSpeed > 4)) ffSpeed = 3;
+    ffJoyButton = settings.getInt("input", "fast_forward_joy", -1);
     audioGain = volumeGain(volumePercent, soundMuted);
 
     // Initialize SDL with joystick support
@@ -959,6 +975,8 @@ static void handleEvent(const SDL_Event& event, uint32_t now)
         if (gui.active()) gui.handle(ge, now);
         else if (!event.key.repeat) {
             if (ge.ctrl && sc >= 0 && sc < KEY_COUNT) shortcutHeld[sc] = true;
+            if (!ge.ctrl && input.keyIs(sc, REWIND_MENU)) rewindMenuPressed = true;
+            if (!ge.ctrl && input.keyIs(sc, REWIND_QUICK)) rewindQuickPressed = true;
             hotkey(sc, ge.ctrl, ge.shift);
         }
         break;
@@ -1029,6 +1047,10 @@ static void handleEvent(const SDL_Event& event, uint32_t now)
             ge.joystick = input.joystickIndexFromID(event.jbutton.which);
             ge.button = event.jbutton.button;
             if (ge.joystick >= 0) gui.handle(ge, now);
+        } else {
+            int j = input.joystickIndexFromID(event.jbutton.which);
+            if (input.joyButtonIs(j, event.jbutton.button, REWIND_MENU)) rewindMenuPressed = true;
+            if (input.joyButtonIs(j, event.jbutton.button, REWIND_QUICK)) rewindQuickPressed = true;
         }
         break;
 
@@ -1079,9 +1101,10 @@ static void rewindButtons(uint32_t now)
         if (pressed(pad, padWas, 0)) send(SDL_SCANCODE_RETURN, false);
         else if (pressed(pad, padWas, 1) || pressed(pad, padWas, REWIND_MENU)) send(SDL_SCANCODE_ESCAPE, false);
     } else if (!gui.active()) {
-        if (pressed(held, wasHeld, REWIND_MENU)) host.openRewindMenu();
-        else if (pressed(held, wasHeld, REWIND_QUICK)) host.quickRewind();
+        if (pressed(held, wasHeld, REWIND_MENU) || rewindMenuPressed) host.openRewindMenu();
+        else if (pressed(held, wasHeld, REWIND_QUICK) || rewindQuickPressed) host.quickRewind();
     }
+    rewindMenuPressed = rewindQuickPressed = false;
     memcpy(wasHeld, held, sizeof(held));
     memcpy(padWas, pad, sizeof(pad));
 }
@@ -1113,34 +1136,45 @@ static void mainLoop()
                 if (!down) shortcutHeld[k] = false;
                 keys[k] = shortcutHeld[k] ? 0 : down;
             }
-            bool p1[NES_BUTTONS], p2[NES_BUTTONS];
-            input.nextFrame();   // turbo A/B
-            input.read(0, keys, p1);
-            input.read(1, keys, p2);
-            // Just back from the rewind menu: wait for the buttons to be let go
-            if (rewindWaitRelease) {
-                bool any = false;
-                for (int b = 0; b < NES_BUTTONS; b++) any = any || p1[b] || p2[b];
-                if (any) { for (int b = 0; b < NES_BUTTONS; b++) p1[b] = p2[b] = false; }
-                else rewindWaitRelease = false;
+            // Fast forward: several frames to each one shown (Max: as many
+            // as fit in most of a frame's time). The sound of the extra
+            // frames mostly drops out: the APU's buffer only keeps the newest.
+            bool ff = (keys[SDL_SCANCODE_TAB] && !shortcutHeld[SDL_SCANCODE_TAB]) ||
+                      input.joyButtonHeld(input.player[0].joystick, ffJoyButton);
+            int frames = ff ? (ffSpeed > 0 ? ffSpeed : 60) : 1;
+            uint32_t ffStart = SDL_GetTicks();
+            gui.setFastForwardLabel(!ff ? "" : ffSpeed > 0 ? std::to_string(ffSpeed) + "x" : "Max");
+            for (int step = 0; step < frames; step++) {
+                if (ff && ffSpeed == 0 && step > 0 && SDL_GetTicks() - ffStart >= 14) break;
+                bool p1[NES_BUTTONS], p2[NES_BUTTONS];
+                input.nextFrame();   // turbo A/B
+                input.read(0, keys, p1);
+                input.read(1, keys, p2);
+                // Just back from the rewind menu: wait for the buttons to be let go
+                if (rewindWaitRelease) {
+                    bool any = false;
+                    for (int b = 0; b < NES_BUTTONS; b++) any = any || p1[b] || p2[b];
+                    if (any) { for (int b = 0; b < NES_BUTTONS; b++) p1[b] = p2[b] = false; }
+                    else rewindWaitRelease = false;
+                }
+                // $4016 reads player 1 of controller 1, $4017 player 2 of controller 2
+                Controller& c1 = smbEngine->getController1();
+                Controller& c2 = smbEngine->getController2();
+                for (int b = 0; b < NES_BUTTONS; b++) {
+                    c1.setButtonState(PLAYER_1, (ControllerButton)b, p1[b]);
+                    c2.setButtonState(PLAYER_2, (ControllerButton)b, p2[b]);
+                }
+                updateZapper(true);
+                smbEngine->update();
+                smbEngine->render16(renderBuffer16);
+                rewindHistory.frameDone(*smbEngine, renderBuffer16);
             }
-            // $4016 reads player 1 of controller 1, $4017 player 2 of controller 2
-            Controller& c1 = smbEngine->getController1();
-            Controller& c2 = smbEngine->getController2();
-            for (int b = 0; b < NES_BUTTONS; b++) {
-                c1.setButtonState(PLAYER_1, (ControllerButton)b, p1[b]);
-                c2.setButtonState(PLAYER_2, (ControllerButton)b, p2[b]);
-            }
-
-            updateZapper(true);
-            smbEngine->update();
-            smbEngine->render16(renderBuffer16);
-            rewindHistory.frameDone(*smbEngine, renderBuffer16);
         }
         else if (smbEngine)
         {
             updateZapper(false);   // menus up or paused: trigger released
         }
+        if (!smbEngine || gui.active() || paused) gui.setFastForwardLabel("");
         gui.setZapperMode(smbEngine && smbEngine->isZapperEnabled());
 
         gui.setPausedLabel(paused && smbEngine && !gui.active());

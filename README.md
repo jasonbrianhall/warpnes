@@ -40,6 +40,7 @@ The mouse pointer hides while you play and comes back when you move the mouse.
 - **F5-F8** - Save states (Shift+F5-F8 to load); Game > Save State... / Load State... show each slot's picture and when it was saved
 - **Backspace** (pad L1) - Rewind menu: pick a point from the last few minutes to go back to
 - **\\** (pad R1) - Rewind about 5 seconds
+- **Tab** (hold) - Fast forward, 3x by default (Game > Fast Forward: 2x, 3x, 4x or Max; a pad button can be set with `[input] fast_forward_joy` in warpnes.ini)
 - Quitting saves where you are, and the game picks up there next time (Game > Resume at Start turns it off; Ctrl+R starts over)
 - **Ctrl+R** - Reset game
 - **Ctrl+P** - Pause
