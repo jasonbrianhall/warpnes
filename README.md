@@ -1,14 +1,12 @@
 # WarpNES Emulator
 
-A 6502 CPU emulator that can run some classic NES games, built with Allegro 4 or SDL for both DOS and Linux platforms (DOS version is very slow, almost unusable as of now because I removed sprite cacheing [plan to readd later])
-
-This was more of "Let's understand how a NES works" then a full emulator.
-
+A 6502 CPU emulator that can run some classic NES games.  It is primarily built with SDL; their is a GTK port.  It has been optimized for SDL (their is an allegro port it's legacy and not recommended).
+ 
 ## ⚠️ Important Disclaimer
 
 **This emulator is NOT 100% cycle-accurate and has rare compatibility issues, but it does work for most commercial game.**
 
-This is a hobby project that implements basic NES functionality. Don't expect commercial-level compatibility or accuracy.  I try to fix bugs as I find and understand them so the compatibility should increase over time unless I get bored of the project.
+This is a hobby project that implements most NES functionality.
 
 ### Default Player 1 (Joystick support only for SDL version; haven't figured out the joystick and keyboard fighting for the same freaking keys)
 - **Arrow Keys** - D-pad
