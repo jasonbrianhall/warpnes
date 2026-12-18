@@ -1,164 +1,212 @@
-# WarpNES Emulator
+# WarpNES
 
-A 6502 CPU emulator that can run some classic NES games.  It is primarily built with SDL; their is a GTK port.  It has been optimized for SDL (their is an allegro port it's legacy and not recommended).
- 
-## ⚠️ Important Disclaimer
+A Nintendo Entertainment System (NES) emulator written in C++. It aims for strong real-world compatibility across a wide range of commercial games, with a clean multi-platform UI and modern quality-of-life features.
 
-**This emulator is NOT 100% cycle-accurate and has rare compatibility issues, but it does work for most commercial game.**
+The primary frontend is **SDL2** (Linux, Windows, and an MS-DOS port via SDL3). There are also **GTK4** and legacy **Allegro 4** frontends.
 
-This is a hobby project that implements most NES functionality.
+> **Accuracy note:** WarpNES is not a strict cycle-accurate emulator, but timing and hardware behavior are close enough that the large majority of commercial titles run well, with only rare edge cases.  FM2 movies from different players will be out of sync.
 
-### Default Player 1 (Joystick support only for SDL version; haven't figured out the joystick and keyboard fighting for the same freaking keys)
-- **Arrow Keys** - D-pad
-- **Z** - A button  
-- **X** - B button
-- **[** - Select
-- **]** - Start
-- **V** - Turbo A
-- **C** - Turbo B
+## Features
 
+- CPU, PPU, and APU emulation with battery-backed saves
+- Broad cartridge mapper support (see below), including expansion audio (VRC6, Sunsoft 5B, Namco 163)
+- Save states (F5–F8 / Shift+F5–F8) with thumbnail previews in the menu
+- Rewind (see controls below)
+- Fast-forward (hold Tab; 2× / 3× / 4× / Max in the Game menu)
+- Auto-resume on quit (can be disabled); Ctrl+R resets
+- Game Genie codes
+- Zapper support (mouse as light gun; Auto/On/Off in Input menu)
+- Turbo A/B (configurable rate per player)
+- Keyboard + joystick/gamepad; DOS SDL build also supports Gravis GamePad Pro (GrIP)
+- xBRZ scaling (SDL/GTK)
+- Volume / mute independent of system volume
+- In-game SDL menus (Game, Video, Sound, Input, Help)
 
-### Default Player 2  
-- **WASD** - D-pad
-- **F** - A button
-- **G** - B button  
-- **O** - Select
-- **P** - Start
-- **M** - Turbo A
-- **N** - Turbo B
+## Controls (defaults)
 
-Turbo A/B press and release A or B by themselves while held (30, 15, 10 or 7.5 times a second, set per player in Input > Player 1/2). On a joystick they default to buttons 3 and 2 (X and Y on a SNES-style pad).
+### Player 1
+| Action   | Keyboard     |
+|----------|--------------|
+| D-pad    | Arrow keys   |
+| A        | Z            |
+| B        | X            |
+| Select   | [            |
+| Start    | ]            |
+| Turbo A  | V            |
+| Turbo B  | C            |
 
-The DOS SDL build also reads a **Gravis GamePad Pro** in GrIP mode (one or two, joystick A and B), all ten buttons, including under vmdos with `gravis=A`; see `msdos/README.md`.
+### Player 2
+| Action   | Keyboard     |
+|----------|--------------|
+| D-pad    | WASD         |
+| A        | F            |
+| B        | G            |
+| Select   | O            |
+| Start    | P            |
+| Turbo A  | M            |
+| Turbo B  | N            |
 
-The mouse pointer hides while you play and comes back when you move the mouse.
+Joystick support is available on the SDL builds. Turbo rates (30 / 15 / 10 / 7.5 Hz) are set per player under **Input → Player 1/2**. On a typical SNES-style pad, Turbo A/B default to the buttons corresponding to X/Y.
 
 ### Hotkeys
-- **ESC** - Menu
-- **F5-F8** - Save states (Shift+F5-F8 to load); Game > Save State... / Load State... show each slot's picture and when it was saved
-- **Backspace** (pad L1) - Rewind menu: pick a point from the last few minutes to go back to
-- **\\** (pad R1) - Rewind about 5 seconds
-- **Tab** (hold) - Fast forward, 3x by default (Game > Fast Forward: 2x, 3x, 4x or Max; a pad button can be set with `[input] fast_forward_joy` in warpnes.ini)
-- Quitting saves where you are, and the game picks up there next time (Game > Resume at Start turns it off; Ctrl+R starts over)
-- **Ctrl+R** - Reset game
-- **Ctrl+P** - Pause
-- **Ctrl+= / Ctrl+-** - Volume up / down (apart from the system volume; also in the Sound menu)
-- **Ctrl+M** - Mute
-- **F11** - Fullscreen toggle (Linux only)
-- **Alt+X** - Quit
+| Key / Pad        | Action                                              |
+|------------------|-----------------------------------------------------|
+| Esc              | Menu (pauses the game)                              |
+| F5–F8            | Save state slots 1–4                                |
+| Shift+F5–F8      | Load state slots 1–4                                |
+| Backspace        | Rewind menu                                         |
+| `\`              | Rewind 5 seconds                                    |
+| L1 (pad)         | Rewind menu                                         |
+| L2 (pad)         | Rewind 5 seconds                                    |
+| Tab (hold)       | Fast-forward                                        |
+| Ctrl+R           | Reset                                               |
+| Ctrl+P           | Pause                                               |
+| Ctrl+= / Ctrl+-  | Volume up / down                                    |
+| Ctrl+M           | Mute                                                |
+| F11              | Fullscreen (Linux)                                  |
+| Alt+X            | Quit                                                |
+
+Quitting normally saves progress so the game resumes next time. Turn this off with **Game → Resume at Start**, or use Ctrl+R to start over.
+
+The mouse cursor hides during play and reappears when you move the mouse.
 
 ## Building
 
-### DOS (DJGPP)
-**Requires Docker**
+### Linux (recommended: Makefile)
+
 ```bash
-./build_dos.sh
+make                # SDL + Allegro + GTK4 + NSF player
+make linux-sdl      # SDL only → build/linux-sdl/warpnes-sdl
+make linux-gtk4
+make linux-allegro  # legacy
+make linux-nsf      # NSF player
+make help           # full target list
 ```
 
-### DOS (SDL version, DJGPP + SDL3)
-Uses a DJGPP cross compiler on the PATH, or Docker. See `msdos/README.md`.
+Optional window title:
+
 ```bash
-cd msdos
-make
+make linux-sdl TITLE="My NES"
 ```
 
-### Linux
+Dependencies (Ubuntu/Debian style):
+
 ```bash
-make
+make install-deps   # or install libsdl2-dev, libgtk-4-dev, allegro4-dev, etc.
 ```
 
-To give the window another title than WarpNES: `make linux-sdl TITLE="My NES"` (any build target).
+### Windows
 
-Their is also a make help for building other versions.
+**MSVC + CMake (used by CI, produces a static SDL2 binary):**
 
-## Requirements
+```bash
+# With vcpkg (see vcpkg.json)
+cmake -S . -B build -A x64 -DCMAKE_TOOLCHAIN_FILE=.../vcpkg.cmake
+cmake --build build --config Release
+```
 
-- **Allegro 4.x** development libraries (for DOS and Linux versions)
-- **SDL** Linux/Windows version (I actually built a SDL to Allegro 4 wrapper so it can compile in DOS (very minimal) but it's very slow and didn't implement sound [SDL to Allegro 4 Wrapper](https://github.com/jasonbrianhall/super_mario_brothers/tree/main/SDL_Allegro_Wrapper))
-- **Docker** (required for DOS builds)
-- **GCC** for Linux builds
+**MinGW cross-compile from Linux:**
+
+```bash
+make windows-sdl    # also windows-gtk4, windows-nsf
+```
+
+### MS-DOS
+
+Two options:
+
+1. **SDL version (preferred)** – full menus, VESA/VGA, Sound Blaster, joysticks/Gravis, same UI as the desktop SDL build:
+
+   ```bash
+   cd msdos
+   make            # DJGPP on PATH, or Docker
+   make dist       # package for a DOS machine
+   ```
+
+   See [`msdos/README.md`](msdos/README.md) for video modes, Gravis GrIP, Zapper, and requirements (486+/Pentium recommended, 16 MB RAM).
+
+2. **Legacy Allegro 4 DOS build:**
+
+   ```bash
+   ./build_dos.sh  # requires Docker
+   ```
 
 ## Usage
 
 ```bash
-./warpnes-sdl <rom_file.nes>
+./warpnes-sdl game.nes
+# or on Windows: WarpNES.exe game.nes
+# or on DOS:    WARPNES.EXE GAME.NES
 ```
 
-Example:
+Without a ROM argument the SDL builds open a file browser.
+
+NSF player:
+
 ```bash
-./warpnes-sdl smb.nes
+./warpnes-nsf track.nsf
 ```
 
-## Supported Mappers
+## Supported mappers
 
-- **Mapper 0 (NROM)** - Basic support
-- **Mapper 1 (MMC1)** - Buggy banking
-- **Mapper 2 (UxROM)** - Sprite issues but games like Final Fantasy and Duckhunt boot fine and are playable.
-- **Mapper 3 (CNROM)** - Basic CHR banking
-- **Mapper 4 (MMC3)** - Very buggy IRQ timing
-- **Mapper 9 (MMC2)** - It will boot Punch out but the graphics are wrong
-- **Mapper 66 (GxROM)** - Seems fully supported (Super Mario Bros + Duck Hunt work even though the zapper doesn't work so you can't actually kill the ducks)
+Core mappers (implemented in the main emulator):
 
-## Known Issues
+| Mapper | Board   | Notes                                      |
+|--------|---------|--------------------------------------------|
+| 0      | NROM    | Solid                                      |
+| 1      | MMC1    | Very good compatibility                    |
+| 2      | UxROM   | Playable; occasional sprite edge cases     |
+| 3      | CNROM   | Solid                                      |
+| 4      | MMC3    | Strong support for most titles             |
+| 9      | MMC2    | Boots major titles (e.g. Punch-Out!!)      |
+| 40     | (SMB2j) | Supported                                  |
+| 66     | GxROM   | Solid (e.g. Super Mario Bros. / Duck Hunt) |
+| 118    | TxSROM  | Supported                                  |
+| 119    | TQROM   | Supported                                  |
 
-1. **UxROM games** (Contra, DuckTales) have sprite rendering problems
-2. **MMC3 games** often hang or crash due to IRQ timing
-3. **CPU timing** is completely inaccurate
-4. **PPU rendering** happens once per frame instead of scanline-by-scanline
+Additional mappers (see `source/Emulation/Mappers.cpp` / `Mappers.hpp`): many discrete boards (11, 13, 30, 34, 70–72, 78–79, 86–89, 92–94, 97, 113, 140, 152, 180, 184–185, 228, 232, …), Konami VRC1/2/4/6/7 (21–25, 75, etc.), MMC5, and others. Expansion audio is implemented for VRC6, Sunsoft 5B, and Namco 163 (VRC7 FM is not emulated).
 
-## Configuration Files
+Coverage is broad and growing; a small number of highly obscure or extremely timing-sensitive boards may still have issues.
 
-- `controls.cfg` - Controller mappings
-- `video.cfg` - Video settings  
-- `audio.cfg` - Audio configuration
-- `config.cfg` - General settings
+## Notes & current limitations
 
-## Why Is This So Buggy?
+- Timing is very close for the vast majority of commercial software; a few edge cases (certain IRQ-heavy or sprite-evaluation-heavy scenes) can still show minor glitches.
+- Zapper works for light-gun games when enabled.
+- The Allegro frontend is legacy and not recommended for new use; prefer the SDL builds.
 
-This emulator was built as a learning project without proper cycle-accurate timing. Real NES emulation requires:
+## Configuration
 
-- Cycle-by-cycle CPU/PPU synchronization
-- Accurate mapper implementations  
-- Proper PPU scanline rendering
-- Precise IRQ timing
-- Complex sprite evaluation logic
+Settings are stored next to the executable (or under `%APPDATA%\WarpNES` for the Windows installer build). On DOS the main file is `WARPNES.INI`. Key areas:
 
-This emulator does none of that correctly. For accurate NES emulation, use:
-- **Mesen** 
-- **FCEUX**
-- **Nestopia**
-- **puNES**
+- Input (keys, joystick buttons, turbo rates, Zapper)
+- Video (scale, filter, display mode on DOS)
+- Sound (volume, mute)
+- Game (fast-forward speed, resume behavior)
+
+## Releases
+
+Every push to `main` builds and publishes a GitHub release (date-based tags such as `2026.12.18a`) containing:
+
+- **WarpNES-Windows-x64.msi** – installer (Start Menu + optional desktop shortcut)
+- **WarpNES-Windows-x64-Portable.zip** – portable exe
+- **WarpNES-DOS.zip** – MS-DOS / FreeDOS build (`WARPNES.EXE` with CWSDPMI embedded)
+
+Silent MSI install:
+
+```
+msiexec /i WarpNES-Windows-x64.msi /quiet /norestart
+msiexec /i WarpNES-Windows-x64.msi /quiet /norestart DESKTOP_SHORTCUT=0
+```
 
 ## License
 
-MIT License
+MIT License – see [LICENSE.md](LICENSE.md).
 
-Copyright (c) 2025
+Copyright (c) 2025 Jason Hall.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-The original games remain property of their respective copyright holders.
-
-## Contributing
-
-Feel free to submit pull requests to fix issues, but be aware that the architecture has fundamental limitations for accuracy. A complete rewrite would be needed for proper cycle-accurate NES emulation.
+Original games remain the property of their respective copyright holders. Use only ROMs you own.
 
 ---
 
 *"Emulation is hard. Accurate emulation is harder."*
+```
