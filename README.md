@@ -38,6 +38,8 @@ The mouse pointer hides while you play and comes back when you move the mouse.
 ### Hotkeys
 - **ESC** - Menu
 - **F5-F8** - Save states (Shift+F5-F8 to load)
+- **Backspace** (pad L1) - Rewind menu: pick a point from the last few minutes to go back to
+- **\\** (pad R1) - Rewind about 5 seconds
 - **Ctrl+R** - Reset game
 - **Ctrl+P** - Pause
 - **Ctrl+= / Ctrl+-** - Volume up / down (apart from the system volume; also in the Sound menu)

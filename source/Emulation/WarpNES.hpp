@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <vector>
 #include "../Zapper.hpp"
 #include "PPU.hpp"
 
@@ -87,6 +88,11 @@ public:
   // Save states
   void saveState(const std::string &filename);
   bool loadState(const std::string &filename);
+  // Same data as a save file, but to/from any stream or a memory buffer
+  bool saveStateToStream(std::ostream &out);
+  bool loadStateFromStream(std::istream &in);
+  bool saveStateToBuffer(std::vector<uint8_t> &out);
+  bool loadStateFromBuffer(const std::vector<uint8_t> &in);
 
   // CPU state access (for debugging)
   struct CPUState {

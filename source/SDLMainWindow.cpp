@@ -32,6 +32,7 @@
 #include "SDLGui.hpp"
 #include "Emulation/GameGenie.hpp"
 #include "SDLInput.hpp"
+#include "Rewind.hpp"
 #ifndef __DJGPP__
 #include "XBRZScaler.hpp"
 #endif
@@ -56,6 +57,13 @@ static uint16_t guiBuffer16[RENDER_WIDTH * RENDER_HEIGHT];   // picture + GUI
 
 static SimpleINI settings;
 static InputConfig input;
+
+// Rewind: a snapshot every second ([rewind] interval_seconds), going back
+// 5 minutes ([rewind] seconds; MS-DOS: 1 minute, for memory). About 50 KB
+// a snapshot, so 5 minutes is about 15 MB.
+static RewindHistory rewindHistory;
+static std::vector<uint16_t> rewindNowThumb;   // the screen when the rewind menu opened
+static bool rewindWaitRelease = false;         // after the menu: buttons ignored until let go
 static bool running = true;
 static bool paused = false;
 
@@ -299,6 +307,7 @@ public:
         zapperLightGunGame = isLightGunGame(path);
         engine->enableZapper(zapperWanted());
         memset(renderBuffer16, 0, sizeof(renderBuffer16));
+        rewindHistory.clear();   // its snapshots belong to the old game
         LOG("Game loaded");
 #ifndef __DJGPP__
         size_t slash = path.find_last_of("/\\");
@@ -328,6 +337,18 @@ public:
     void saveState(int slot) override;
     bool loadState(int slot) override;
     void quit() override { running = false; }
+
+    // Rewind (the menu is index count() = now)
+    size_t rewindCount() override { return rewindHistory.count(); }
+    const uint16_t* rewindThumb(size_t i) override
+    {
+        if (i < rewindHistory.count()) return rewindHistory.at(i).thumb.data();
+        return rewindNowThumb.empty() ? nullptr : rewindNowThumb.data();
+    }
+    int rewindAge(size_t i) override { return (int)rewindHistory.ageSeconds(i); }
+    void rewindTo(size_t i) override;
+    void openRewindMenu();
+    void quickRewind();
 
 #ifndef __DJGPP__
     const char* videoOption(int which) override
@@ -474,6 +495,44 @@ bool FrontendHost::loadState(int slot)
     return ok;
 }
 
+// Rewind: the menu (L1), and back about five seconds (R1)
+void FrontendHost::rewindTo(size_t i)
+{
+    rewindWaitRelease = true;   // the button that chose doesn't go to the game
+    if (!smbEngine || i >= rewindHistory.count()) return;   // "Now": carry on
+    int secs = rewindHistory.ageSeconds(i);
+    if (rewindHistory.rewindTo(*smbEngine, i)) {
+        LOG("Rewind %d s", secs);
+        gui.showToast("Rewound " + std::to_string(secs) + "s", Gui::TOAST_REWIND, SDL_GetTicks());
+    } else {
+        gui.showToast("Couldn't rewind", Gui::TOAST_ERROR, SDL_GetTicks());
+    }
+}
+
+void FrontendHost::openRewindMenu()
+{
+    if (!smbEngine || gui.active()) return;
+    if (rewindHistory.count() == 0) {
+        gui.showToast("Nothing to rewind to yet", Gui::TOAST_ERROR, SDL_GetTicks());
+        return;
+    }
+    RewindHistory::makeThumb(renderBuffer16, rewindNowThumb);
+    gui.openRewind();
+}
+
+void FrontendHost::quickRewind()
+{
+    if (!smbEngine || gui.active()) return;
+    int i = rewindHistory.indexSecondsAgo(5);
+    if (i < 0) {
+        gui.showToast("Nothing to rewind to yet", Gui::TOAST_ERROR, SDL_GetTicks());
+        return;
+    }
+    int secs = rewindHistory.ageSeconds(i);
+    if (rewindHistory.rewindTo(*smbEngine, i))
+        gui.showToast("Back " + std::to_string(secs) + "s", Gui::TOAST_REWIND, SDL_GetTicks());
+}
+
 /**
  * Initialize libraries for use.
  */
@@ -491,6 +550,16 @@ static bool initialize()
     Configuration::initialize(userDataPath(CONFIG_FILE_NAME));
     settings.loadFromFile(SDL_SETTINGS_FILE);
     input.load(settings);
+    {
+        int every = std::max(1, std::min(60, settings.getInt("rewind", "interval_seconds", 1)));
+#ifdef __DJGPP__
+        int span = settings.getInt("rewind", "seconds", 60);
+#else
+        int span = settings.getInt("rewind", "seconds", 300);
+#endif
+        span = std::max(every, std::min(3600, span));
+        rewindHistory.setLimits(every * 60, span / every);
+    }
     zapperSetting = settings.getInt("input", "zapper", 0);
     if (zapperSetting < 0 || zapperSetting > 2) zapperSetting = 0;
     volumePercent = std::max(0, std::min(100, settings.getInt("sound", "volume", 100)));
@@ -818,6 +887,7 @@ static void handleEvent(const SDL_Event& event, uint32_t now)
         ge.scancode = sc;
         ge.ctrl = (mod & KMOD_CTRL) != 0;
         ge.shift = (mod & KMOD_SHIFT) != 0;
+        ge.repeat = event.key.repeat != 0;
         // Alt+X quits, even with the menu open
         if ((mod & KMOD_ALT) && sc == SDL_SCANCODE_X) { running = false; break; }
         if (gui.active()) gui.handle(ge, now);
@@ -901,6 +971,55 @@ static void handleEvent(const SDL_Event& event, uint32_t now)
     }
 }
 
+// Rewind buttons (either player's): the menu and quick rewind while
+// playing; in the menu, the pad's directions, A, B and the rewind button
+// work it (the keyboard's come in as key events)
+static void rewindButtons(uint32_t now)
+{
+    static bool wasHeld[2][INPUT_BINDINGS];   // keyboard and pad
+    static bool padWas[2][INPUT_BINDINGS];    // pad only
+    static uint32_t repeatAt = 0;
+
+    int keyCount = 0;
+    const Uint8* keys = (const Uint8*)SDL_GetKeyboardState(&keyCount);
+    bool held[2][INPUT_BINDINGS], pad[2][INPUT_BINDINGS];
+    for (int p = 0; p < 2; p++) {
+        input.held(p, keys, held[p]);
+        input.held(p, nullptr, pad[p]);
+    }
+    auto pressed = [&](bool (*cur)[INPUT_BINDINGS], bool (*was)[INPUT_BINDINGS], int b) {
+        return (cur[0][b] && !was[0][b]) || (cur[1][b] && !was[1][b]);
+    };
+
+    if (gui.rewinding()) {
+        auto send = [&](int sc, bool repeat) {
+            GuiEvent ge;
+            ge.type = GuiEvent::KeyDown;
+            ge.scancode = sc;
+            ge.repeat = repeat;
+            gui.handle(ge, now);
+        };
+        // Left/right: once, then repeating while held
+        // (up/down: 10 at a time)
+        int sc = 0;
+        if (pad[0][6] || pad[1][6]) sc = SDL_SCANCODE_LEFT;
+        else if (pad[0][7] || pad[1][7]) sc = SDL_SCANCODE_RIGHT;
+        else if (pad[0][4] || pad[1][4]) sc = SDL_SCANCODE_UP;
+        else if (pad[0][5] || pad[1][5]) sc = SDL_SCANCODE_DOWN;
+        bool newDir = pressed(pad, padWas, 4) || pressed(pad, padWas, 5) ||
+                      pressed(pad, padWas, 6) || pressed(pad, padWas, 7);
+        if (sc && newDir) { send(sc, false); repeatAt = now + 350; }
+        else if (sc && (int32_t)(now - repeatAt) >= 0) { send(sc, true); repeatAt = now + 70; }
+        if (pressed(pad, padWas, 0)) send(SDL_SCANCODE_RETURN, false);
+        else if (pressed(pad, padWas, 1) || pressed(pad, padWas, REWIND_MENU)) send(SDL_SCANCODE_ESCAPE, false);
+    } else if (!gui.active()) {
+        if (pressed(held, wasHeld, REWIND_MENU)) host.openRewindMenu();
+        else if (pressed(held, wasHeld, REWIND_QUICK)) host.quickRewind();
+    }
+    memcpy(wasHeld, held, sizeof(held));
+    memcpy(padWas, pad, sizeof(pad));
+}
+
 static void mainLoop()
 {
     int progStartTime = SDL_GetTicks();
@@ -916,6 +1035,8 @@ static void mainLoop()
         // No game: the game browser stays up
         if (!smbEngine && !gui.active()) gui.openGameBrowser();
 
+        if (smbEngine) rewindButtons(now);
+
         if (smbEngine && !gui.active() && !paused)
         {
             int keyCount = 0;
@@ -930,6 +1051,13 @@ static void mainLoop()
             input.nextFrame();   // turbo A/B
             input.read(0, keys, p1);
             input.read(1, keys, p2);
+            // Just back from the rewind menu: wait for the buttons to be let go
+            if (rewindWaitRelease) {
+                bool any = false;
+                for (int b = 0; b < NES_BUTTONS; b++) any = any || p1[b] || p2[b];
+                if (any) { for (int b = 0; b < NES_BUTTONS; b++) p1[b] = p2[b] = false; }
+                else rewindWaitRelease = false;
+            }
             // $4016 reads player 1 of controller 1, $4017 player 2 of controller 2
             Controller& c1 = smbEngine->getController1();
             Controller& c2 = smbEngine->getController2();
@@ -941,6 +1069,7 @@ static void mainLoop()
             updateZapper(true);
             smbEngine->update();
             smbEngine->render16(renderBuffer16);
+            rewindHistory.frameDone(*smbEngine, renderBuffer16);
         }
         else if (smbEngine)
         {

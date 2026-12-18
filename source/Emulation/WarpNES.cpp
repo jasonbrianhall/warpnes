@@ -1,3 +1,4 @@
+#include <sstream>
 #include <vector>
 #include <fstream>
 #include <iostream>
@@ -2733,10 +2734,10 @@ static std::string dosStateFileName(const std::string& filename)
 }
 #endif
 
-void WarpNES::saveState(const std::string &filename) {
+bool WarpNES::saveStateToStream(std::ostream &file) {
   if (!romLoaded) {
     std::cerr << "Error: Cannot save state - no ROM loaded" << std::endl;
-    return;
+    return false;
   }
 
   // Use the existing EmulatorSaveState structure but add mapper data to
@@ -2777,16 +2778,7 @@ void WarpNES::saveState(const std::string &filename) {
     memcpy(state.ppu_palette, ppu->getPaletteRAM(), 32);
   }
 
-  // Create appropriate filename
-  std::string actualFilename;
-#ifdef __DJGPP__
-  actualFilename = userDataPath(dosStateFileName(filename));
-#else
-  actualFilename = userDataPath(filename);
-#endif
-
-  std::ofstream file(actualFilename, std::ios::binary);
-  if (file.is_open()) {
+  {
     file.write(reinterpret_cast<const char *>(&state), sizeof(state));
 
     // Write extended PPU state
@@ -2861,6 +2853,24 @@ void WarpNES::saveState(const std::string &filename) {
       file.write(reinterpret_cast<const char *>(sram), sramSize);
     }
 
+  }
+  return file.good();
+}
+
+void WarpNES::saveState(const std::string &filename) {
+  if (!romLoaded) {
+    std::cerr << "Error: Cannot save state - no ROM loaded" << std::endl;
+    return;
+  }
+  std::string actualFilename;
+#ifdef __DJGPP__
+  actualFilename = userDataPath(dosStateFileName(filename));
+#else
+  actualFilename = userDataPath(filename);
+#endif
+
+  std::ofstream file(actualFilename, std::ios::binary);
+  if (file.is_open() && saveStateToStream(file)) {
     file.close();
     std::cout << "Save state written to: " << actualFilename << std::endl;
   } else {
@@ -2869,7 +2879,23 @@ void WarpNES::saveState(const std::string &filename) {
   }
 }
 
-bool WarpNES::loadState(const std::string &filename) {
+// Snapshots kept in memory (rewind): same format as a save file
+bool WarpNES::saveStateToBuffer(std::vector<uint8_t> &out) {
+  std::ostringstream ss(std::ios::binary);
+  if (!saveStateToStream(ss)) return false;
+  const std::string &str = ss.str();
+  out.assign(str.begin(), str.end());
+  return true;
+}
+
+bool WarpNES::loadStateFromBuffer(const std::vector<uint8_t> &in) {
+  if (in.empty()) return false;
+  std::istringstream ss(std::string(in.begin(), in.end()), std::ios::binary);
+  return loadStateFromStream(ss);
+}
+
+
+bool WarpNES::loadStateFromStream(std::istream &file) {
   prgMapGen++;
   if (!romLoaded) {
     std::cerr << "Error: Cannot load state - no ROM loaded" << std::endl;
@@ -2887,33 +2913,17 @@ bool WarpNES::loadState(const std::string &filename) {
     return false;
   }
 
-  std::string actualFilename;
-#ifdef __DJGPP__
-  actualFilename = userDataPath(dosStateFileName(filename));
-#else
-  actualFilename = userDataPath(filename);
-#endif
-
-  std::ifstream file(actualFilename, std::ios::binary);
-  if (!file.is_open()) {
-    std::cerr << "Error: Could not open save state: " << actualFilename
-              << std::endl;
-    return false;
-  }
-
   EmulatorSaveState state;
   file.read(reinterpret_cast<char *>(&state), sizeof(state));
 
   if (!file.good()) {
     std::cerr << "Error: Failed to read save state" << std::endl;
-    file.close();
     return false;
   }
 
   // Validate header
   if (strcmp(state.header, "NESSAVE") != 0) {
     std::cerr << "Error: Invalid save state file" << std::endl;
-    file.close();
     return false;
   }
 
@@ -3062,8 +3072,6 @@ bool WarpNES::loadState(const std::string &filename) {
     }
   }
 
-  file.close();
-
   // Reset interrupt state
   nmiPending = false;
   masterCycles = totalCycles;
@@ -3075,6 +3083,28 @@ bool WarpNES::loadState(const std::string &filename) {
   ppuCycleState.inVBlank = false;
   ppuCycleState.renderingEnabled = false;
 
+  return true;
+}
+
+bool WarpNES::loadState(const std::string &filename) {
+  if (!romLoaded) {
+    std::cerr << "Error: Cannot load state - no ROM loaded" << std::endl;
+    return false;
+  }
+  std::string actualFilename;
+#ifdef __DJGPP__
+  actualFilename = userDataPath(dosStateFileName(filename));
+#else
+  actualFilename = userDataPath(filename);
+#endif
+
+  std::ifstream file(actualFilename, std::ios::binary);
+  if (!file.is_open()) {
+    std::cerr << "Error: Could not open save state: " << actualFilename
+              << std::endl;
+    return false;
+  }
+  if (!loadStateFromStream(file)) return false;
   std::cout << "Save state loaded from: " << actualFilename << std::endl;
   return true;
 }

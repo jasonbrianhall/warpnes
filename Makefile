@@ -94,6 +94,7 @@ SDL_SOURCE_FILES = $(COMMON_SOURCE_FILES) \
     source/SDLMainWindow.cpp \
     source/SDLGui.cpp \
     source/SDLInput.cpp \
+    source/Rewind.cpp \
     source/SDLCacheScaling.cpp \
     source/XBRZScaler.cpp \
     source/Emulation/ControllerSDL.cpp

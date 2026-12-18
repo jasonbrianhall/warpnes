@@ -333,6 +333,7 @@ GAME_SRCS = \
   SDLGui.cpp \
   XBRZScaler.cpp \
   SDLInput.cpp \
+  Rewind.cpp \
   DOSVideo.cpp
 
 OBJS = $(addprefix $(BUILD)/obj/,$(GAME_SRCS:.cpp=.o)) $(BUILD)/obj/sdl2_compat.o
