@@ -8,6 +8,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <sys/stat.h>
 
 #include <SDL2/SDL.h>
 #ifdef __DJGPP__
@@ -64,6 +65,11 @@ static InputConfig input;
 static RewindHistory rewindHistory;
 static std::vector<uint16_t> rewindNowThumb;   // the screen when the rewind menu opened
 static bool rewindWaitRelease = false;         // after the menu: buttons ignored until let go
+// Resume at start ([general] auto_resume): the game is saved to slot 0 when
+// quitting or switching games and loaded from it when opened again
+static bool autoResumeOn = true;
+static void autoSave();
+static bool autoLoad();
 static bool running = true;
 static bool paused = false;
 
@@ -281,6 +287,7 @@ public:
     std::string lastVideoError;
     bool loadGame(const std::string& path) override
     {
+        autoSave();   // the game being left, if any
         WarpNES* engine = new WarpNES();
         printf("Loading ROM: %s\n", path.c_str());
         if (!path.empty()) LOG("Load game: %s", path.c_str());
@@ -308,6 +315,7 @@ public:
         engine->enableZapper(zapperWanted());
         memset(renderBuffer16, 0, sizeof(renderBuffer16));
         rewindHistory.clear();   // its snapshots belong to the old game
+        autoLoad();
         LOG("Game loaded");
 #ifndef __DJGPP__
         size_t slash = path.find_last_of("/\\");
@@ -336,7 +344,22 @@ public:
     void resetGame() override { if (smbEngine) { LOG("Reset"); smbEngine->reset(); } }
     void saveState(int slot) override;
     bool loadState(int slot) override;
+    void refreshStateInfo() override;
+    long long stateSavedAt(int slot) override { return slot >= 1 && slot <= 4 ? slotSavedAt[slot] : 0; }
+    const uint16_t* stateThumb(int slot) override
+    {
+        return slot >= 1 && slot <= 4 && !slotThumb[slot].empty() ? slotThumb[slot].data() : nullptr;
+    }
+    long long slotSavedAt[5] = {};
+    std::vector<uint16_t> slotThumb[5];
     void quit() override { running = false; }
+    bool autoResume() override { return autoResumeOn; }
+    void setAutoResume(bool on) override
+    {
+        autoResumeOn = on;
+        settings.setInt("general", "auto_resume", on ? 1 : 0);
+        saveSettings();
+    }
 
     // Rewind (the menu is index count() = now)
     size_t rewindCount() override { return rewindHistory.count(); }
@@ -472,11 +495,34 @@ static std::string stateFile(int slot)
     return smbEngine->getROMBaseName() + ".slot" + std::to_string(slot) + ".sav";
 }
 
+// A slot's picture: next to its state, .thm for .sav (MS-DOS: GAME1.THM)
+static std::string thumbFile(int slot)
+{
+    std::string p = smbEngine->statePath(stateFile(slot));
+    bool upper = p.size() >= 4 && p.compare(p.size() - 4, 4, ".SAV") == 0;
+    return p.substr(0, p.size() >= 4 ? p.size() - 4 : p.size()) + (upper ? ".THM" : ".thm");
+}
+
+void FrontendHost::refreshStateInfo()
+{
+    for (int s = 1; s <= 4; s++) {
+        slotSavedAt[s] = 0;
+        slotThumb[s].clear();
+        struct stat st;
+        if (!smbEngine || stat(smbEngine->statePath(stateFile(s)).c_str(), &st) != 0) continue;
+        slotSavedAt[s] = (long long)st.st_mtime;
+        RewindHistory::loadThumb(thumbFile(s), slotThumb[s]);
+    }
+}
+
 void FrontendHost::saveState(int slot)
 {
     if (!smbEngine) { gui.showToast("No game loaded", Gui::TOAST_ERROR, SDL_GetTicks()); return; }
     LOG("Save state %d: %s", slot, stateFile(slot).c_str());
     smbEngine->saveState(stateFile(slot));
+    std::vector<uint16_t> thumb;
+    RewindHistory::makeThumb(renderBuffer16, thumb);   // the game's picture (menus are drawn elsewhere)
+    RewindHistory::saveThumb(thumbFile(slot), thumb);
     printf("State %d saved\n", slot);
     LOG("State %d saved", slot);
     gui.showToast("State " + std::to_string(slot) + " saved", Gui::TOAST_SAVE, SDL_GetTicks());
@@ -491,6 +537,25 @@ bool FrontendHost::loadState(int slot)
     LOG(ok ? "State %d loaded" : "Couldn't load state %d", slot);
     gui.showToast(ok ? "State " + std::to_string(slot) + " loaded"
                      : "No save in slot " + std::to_string(slot),
+                  ok ? Gui::TOAST_LOAD : Gui::TOAST_ERROR, SDL_GetTicks());
+    return ok;
+}
+
+// Resume at start: slot 0 (on MS-DOS without long names, e.g. SUPERMA0.SAV)
+static void autoSave()
+{
+    if (!autoResumeOn || !smbEngine) return;
+    LOG("Auto save: %s", stateFile(0).c_str());
+    smbEngine->saveState(stateFile(0));
+}
+
+static bool autoLoad()
+{
+    if (!autoResumeOn || !smbEngine) return false;
+    if (!smbEngine->stateExists(stateFile(0))) return false;   // never played, or played with it off
+    bool ok = smbEngine->loadState(stateFile(0));
+    LOG(ok ? "Resumed" : "Couldn't resume");
+    gui.showToast(ok ? "Resumed where you left off" : "Couldn't resume; starting over",
                   ok ? Gui::TOAST_LOAD : Gui::TOAST_ERROR, SDL_GetTicks());
     return ok;
 }
@@ -564,6 +629,7 @@ static bool initialize()
     if (zapperSetting < 0 || zapperSetting > 2) zapperSetting = 0;
     volumePercent = std::max(0, std::min(100, settings.getInt("sound", "volume", 100)));
     soundMuted = settings.getInt("sound", "mute", 0) != 0;
+    autoResumeOn = settings.getInt("general", "auto_resume", 1) != 0;
     audioGain = volumeGain(volumePercent, soundMuted);
 
     // Initialize SDL with joystick support
@@ -1211,6 +1277,7 @@ int main(int argc, char** argv)
 
     STARTUP_STEP("main loop");
     mainLoop();
+    autoSave();
 
     shutdown();
 

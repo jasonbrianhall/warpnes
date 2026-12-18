@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <string>
 #include <vector>
 
 class WarpNES;
@@ -68,6 +69,11 @@ public:
 
     // A 256x240 RGB565 picture at THUMB_W x THUMB_H
     static void makeThumb(const uint16_t* picture, std::vector<uint16_t>& out);
+
+    // Thumbnail files (save-state slots keep one next to them): the
+    // THUMB_W x THUMB_H RGB565 picture as it is in memory
+    static bool saveThumb(const std::string& path, const std::vector<uint16_t>& thumb);
+    static bool loadThumb(const std::string& path, std::vector<uint16_t>& thumb);
 
 private:
     std::deque<Snapshot> snaps;

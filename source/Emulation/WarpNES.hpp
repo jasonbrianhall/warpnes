@@ -88,6 +88,8 @@ public:
   // Save states
   void saveState(const std::string &filename);
   bool loadState(const std::string &filename);
+  bool stateExists(const std::string &filename) const;   // (the same file loadState would open)
+  std::string statePath(const std::string &filename) const;   // where saveState puts it (MS-DOS: 8.3)
   // Same data as a save file, but to/from any stream or a memory buffer
   bool saveStateToStream(std::ostream &out);
   bool loadStateFromStream(std::istream &in);

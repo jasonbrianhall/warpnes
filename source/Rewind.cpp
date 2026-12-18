@@ -5,6 +5,7 @@
 #include "Emulation/WarpNES.hpp"
 
 #include <algorithm>
+#include <cstdio>
 
 static const int PICTURE_W = 256, PICTURE_H = 240;
 
@@ -99,4 +100,27 @@ void RewindHistory::makeThumb(const uint16_t* picture, std::vector<uint16_t>& ou
             d[x] = (uint16_t)(((r / 4) << 11) | ((g / 4) << 5) | (b / 4));
         }
     }
+}
+
+bool RewindHistory::saveThumb(const std::string& path, const std::vector<uint16_t>& thumb)
+{
+    if (thumb.size() != (size_t)THUMB_W * THUMB_H) return false;
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    bool ok = std::fwrite(thumb.data(), sizeof(uint16_t), thumb.size(), f) == thumb.size();
+    return std::fclose(f) == 0 && ok;
+}
+
+bool RewindHistory::loadThumb(const std::string& path, std::vector<uint16_t>& thumb)
+{
+    thumb.clear();
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    std::vector<uint16_t> t((size_t)THUMB_W * THUMB_H + 1);
+    size_t n = std::fread(t.data(), sizeof(uint16_t), t.size(), f);
+    std::fclose(f);
+    if (n != (size_t)THUMB_W * THUMB_H) return false;   // not one of ours
+    t.pop_back();
+    thumb.swap(t);
+    return true;
 }

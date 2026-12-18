@@ -3086,6 +3086,19 @@ bool WarpNES::loadStateFromStream(std::istream &file) {
   return true;
 }
 
+std::string WarpNES::statePath(const std::string &filename) const {
+#ifdef __DJGPP__
+  return userDataPath(dosStateFileName(filename));
+#else
+  return userDataPath(filename);
+#endif
+}
+
+bool WarpNES::stateExists(const std::string &filename) const {
+  std::ifstream file(statePath(filename), std::ios::binary);
+  return file.is_open();
+}
+
 bool WarpNES::loadState(const std::string &filename) {
   if (!romLoaded) {
     std::cerr << "Error: Cannot load state - no ROM loaded" << std::endl;

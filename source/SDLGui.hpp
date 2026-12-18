@@ -40,7 +40,19 @@ public:
     virtual bool gameLoaded() const = 0;
     virtual void resetGame() = 0;
     virtual void saveState(int slot) = 0;   // slots 1-4
+    // Save the game when quitting or switching games, and carry on from
+    // there when it's opened again
+    virtual bool autoResume() { return false; }
+    virtual void setAutoResume(bool) {}
     virtual bool loadState(int slot) = 0;
+    // Save/load state pickers: slot s (1-4) saved at (seconds since 1970,
+    // 0 = empty) and its picture (128x120 RGB565, or null); read again when
+    // a picker opens. useStateSlot: the slot picked.
+    virtual void refreshStateInfo() {}
+    virtual long long stateSavedAt(int) { return 0; }
+    virtual const uint16_t* stateThumb(int) { return nullptr; }
+    virtual void useStateSlot(int slot, bool save) { if (save) saveState(slot); else loadState(slot); }
+
     virtual void quit() = 0;
 
     virtual int videoModeCount() = 0;
