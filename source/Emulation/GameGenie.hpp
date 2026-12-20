@@ -15,6 +15,11 @@
  * Game Genie codes allow runtime patching of ROM data to modify game behavior.
  * 6-letter codes: Simple address/value patches
  * 8-letter codes: Include compare value for conditional patching
+ *
+ * Also holds raw codes, written "AAAA=VV" or "AAAA?CC=VV" (hex address,
+ * value, and compare), as Nestopia's cheat files have them. At $8000 and up
+ * they patch the ROM like Game Genie codes; below $8000 the emulator applies
+ * them every frame (see WarpNES::setCheatPokes).
  */
 class GameGenie {
 public:
@@ -35,7 +40,7 @@ public:
      * @param description Human-readable description of what the code does
      * @return true if code was successfully added and applied
      */
-    bool addCode(const std::string& code, const std::string& description = "");
+    bool addCode(const std::string& code, const std::string& description = "", bool enabled = true);
 
     /**
      * Remove a Game Genie code and restore original value
@@ -64,11 +69,35 @@ public:
     /**
      * Load Game Genie codes from a text file
      * File format: one code per line, optionally with description after ':'
+     * A '-' before the code: loaded switched off
      * Lines starting with # or ; are treated as comments
+     * A Nestopia cheat file (XML) is recognised and imported instead
      * @param filename Path to the codes file
      * @return true if at least one code was loaded successfully
      */
     bool loadCodesFromFile(const std::string& filename);
+
+    /**
+     * Import a Nestopia cheat file (<cheats><cheat enabled="0|1">...), as
+     * Nestopia 1.38+ exports and cheat packs ship them. Each cheat has a
+     * <genie>, <rocky> (Pro Action Rocky) or <address>/<value>/<compare>
+     * code and an optional <description>. Codes keep their on/off state.
+     * @param filename Path to the .xml file
+     * @param skipped Optional: number of cheats that couldn't be used
+     * @return number of codes imported (-1: not a Nestopia cheat file)
+     */
+    int importNestopiaXML(const std::string& filename, int* skipped = nullptr);
+
+    /**
+     * Same, from the file's contents (any of UTF-8, or UTF-16 with a BOM)
+     */
+    int importNestopiaXMLText(const std::string& contents, int* skipped = nullptr);
+
+    /**
+     * Decode a Pro Action Rocky code (8 hex digits) to its raw form
+     * "AAAA?CC=VV"; empty if it isn't one
+     */
+    static std::string decodeProActionRocky(const std::string& code);
 
     /**
      * Save current Game Genie codes to a text file
@@ -123,9 +152,13 @@ private:
         uint8_t originalValue;      // Original ROM value (for restoration)
         uint32_t romOffset;         // ROM file offset where patch is applied
         bool originalValueStored;   // Whether originalValue has been stored
+        bool raw;                   // "AAAA?CC=VV" code, any address
         GameGenieCode() : address(0), value(0), compareValue(0), 
                      hasCompare(false), enabled(false), 
-                     originalValue(0), romOffset(0), originalValueStored(false) {}
+                     originalValue(0), romOffset(0), originalValueStored(false),
+                     raw(false) {}
+        // Applied by the emulator every frame, not patched into the ROM
+        bool isPoke() const { return raw && address < 0x8000; }
     };
 
 
@@ -173,6 +206,22 @@ private:
      * @return true if successful
      */
     bool decode8LetterCode(const std::string& code, GameGenieCode& ggCode) const;
+
+    /**
+     * Parse a raw code "AAAA=VV" or "AAAA?CC=VV" (hex; '$' or "0x" allowed)
+     * @return true if code is one; ggCode gets address/value/compare
+     */
+    static bool parseRawCode(const std::string& code, GameGenieCode& ggCode);
+
+    /**
+     * Raw code in its standard spelling
+     */
+    static std::string formatRawCode(uint16_t address, uint8_t value, bool hasCompare, uint8_t compare);
+
+    /**
+     * Give the emulator the raw codes below $8000 that are switched on
+     */
+    void syncPokes();
 
     /**
      * Apply a Game Genie code to ROM memory

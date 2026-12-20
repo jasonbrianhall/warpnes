@@ -612,8 +612,44 @@ void WarpNES::handleNMI() {
 
 void WarpNES::update() {
     if (!romLoaded) return;
-    
+
+    applyCheatPokes();
     updateCycleAccurate();
+}
+
+void WarpNES::setCheatPokes(const CheatPoke* list, int count) {
+    if (count < 0) count = 0;
+    if (count > MAX_CHEAT_POKES) count = MAX_CHEAT_POKES;
+    // Hide the list while it changes, so a frame running on another thread
+    // sees either nothing or the new list, never a half-written entry
+    cheatReadHooks.store(0);
+    cheatPokeCount.store(0);
+    int hooks = 0;
+    for (int i = 0; i < count; i++) {
+        cheatPokes[i] = list[i];
+        if (list[i].address >= 0x2000) hooks++;
+    }
+    cheatPokeCount.store(count);
+    cheatReadHooks.store(hooks);
+}
+
+void WarpNES::applyCheatPokes() {
+    int n = cheatPokeCount.load();
+    for (int i = 0; i < n; i++) {
+        const CheatPoke& c = cheatPokes[i];
+        if (c.address >= 0x2000) continue;   // read hook
+        uint8_t& cell = ram[c.address & 0x7FF];
+        if (!c.useCompare || cell == c.compare) cell = c.value;
+    }
+}
+
+uint8_t WarpNES::cheatRead(uint16_t address, uint8_t data) {
+    int n = cheatPokeCount.load(std::memory_order_relaxed);
+    for (int i = 0; i < n; i++) {
+        const CheatPoke& c = cheatPokes[i];
+        if (c.address == address && (!c.useCompare || data == c.compare)) return c.value;
+    }
+    return data;
 }
 
 void WarpNES::callNSFPlayRoutine() {
@@ -2429,7 +2465,7 @@ void WarpNES::refillPRGSlot(int slot) {
 }
 
 // Everything readByte() (WarpNES.hpp) doesn't handle inline
-uint8_t WarpNES::readByteSlow(uint16_t address) {
+uint8_t WarpNES::readBus(uint16_t address) {
   if (ext && address >= 0x4020) {
     if (address >= 0x8000) return ext->cpuRead(address);
     uint8_t v;

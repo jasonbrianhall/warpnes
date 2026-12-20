@@ -1,6 +1,7 @@
 #ifndef SMB_EMULATOR_HPP
 #define SMB_EMULATOR_HPP
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -34,6 +35,22 @@ public:
 
   uint8_t* getPRGROM() { return prgROM; }
   uint32_t getPRGSize() const { return prgSize; }
+
+  // Raw cheats below $8000 (Nestopia's "address/value/compare" codes; ROM
+  // area codes are patched into PRG ROM by GameGenie instead). As Nestopia
+  // does it: RAM ($0000-$1FFF) is written at the start of every frame, and
+  // reads of $4020-$7FFF (cartridge RAM) return the value. With a compare,
+  // only when the byte there currently equals it.
+  struct CheatPoke {
+    uint16_t address;
+    uint8_t value;
+    uint8_t compare;
+    bool useCompare;
+  };
+  static const int MAX_CHEAT_POKES = 256;
+  // Replaces the whole list (count 0 clears it). Safe to call while the
+  // emulator runs on another thread.
+  void setCheatPokes(const CheatPoke* list, int count);
 
 
   void checkCHRLatch(uint16_t address, uint8_t tileID);
@@ -242,7 +259,18 @@ private:
     }
     return readByteSlow(address);
   }
-  uint8_t readByteSlow(uint16_t address);
+  inline uint8_t readByteSlow(uint16_t address) {
+    uint8_t v = readBus(address);
+    if (cheatReadHooks.load(std::memory_order_relaxed) && address >= 0x4020 && address < 0x8000)
+      v = cheatRead(address, v);
+    return v;
+  }
+  uint8_t readBus(uint16_t address);
+  uint8_t cheatRead(uint16_t address, uint8_t data);
+  void applyCheatPokes();
+  CheatPoke cheatPokes[MAX_CHEAT_POKES];
+  std::atomic<int> cheatPokeCount{0};
+  std::atomic<int> cheatReadHooks{0};  // pokes at $4020-$7FFF
   bool zapperSeesLight();
   int32_t prgOffset(uint16_t address);
   void refillPRGSlot(int slot);

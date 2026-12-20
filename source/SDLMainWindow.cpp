@@ -347,6 +347,36 @@ public:
     void ggToggle(size_t i) override { if (gameGenie && gameGenie->toggleCode(i)) ggSave(); }
     void ggRemove(size_t i) override { if (gameGenie && gameGenie->removeCodeByIndex(i)) ggSave(); }
     void ggClear() override { if (gameGenie) { gameGenie->clearAllCodes(); ggSave(); } }
+    std::string ggDescription(size_t i) override
+    {
+        return gameGenie ? asciiFold(gameGenie->getCodeInfo(i).description) : "";
+    }
+    // The GUI font is ASCII: accented Latin letters lose their accents,
+    // other characters show as one '?' each (not one per UTF-8 byte)
+    static std::string asciiFold(const std::string& s)
+    {
+        // U+00C0..U+00FF
+        static const char* latin1 = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
+        std::string out;
+        for (size_t i = 0; i < s.size(); ) {
+            unsigned char c = (unsigned char)s[i];
+            if (c < 0x80) { out += (char)c; i++; continue; }
+            int len = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC0) ? 2 : 1;
+            uint32_t cp = (len == 2) ? ((c & 0x1F) << 6) | (i + 1 < s.size() ? (s[i + 1] & 0x3F) : 0) : 0;
+            out += (cp >= 0xC0 && cp <= 0xFF) ? latin1[cp - 0xC0] : '?';
+            i += len;
+        }
+        return out;
+    }
+    int ggImport(const std::string& path, int& skipped) override
+    {
+        skipped = 0;
+        if (!gameGenie) return -1;
+        int n = gameGenie->importNestopiaXML(path, &skipped);
+        if (n > 0) ggSave();
+        LOG("Import cheats: %s (%d codes, %d skipped)", path.c_str(), n, skipped);
+        return n;
+    }
     void resetGame() override { if (smbEngine) { LOG("Reset"); smbEngine->reset(); } }
     void saveState(int slot) override;
     bool loadState(int slot) override;

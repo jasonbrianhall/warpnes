@@ -485,7 +485,7 @@ struct ListBox
 };
 
 // ---------------------------------------------------------------- dialogs
-enum class DialogResult { Keep, Close, CloseGui };
+enum class DialogResult { Keep, Close, CloseGui, Replace };   // Replace: by replaceWith's
 
 class GuiDialog
 {
@@ -516,7 +516,12 @@ protected:
     int guiTop() const { return gui.top; }
     int guiBottom() const { return gui.bottom; }
     int guiWidth() const { return gui.width; }
+    // Another dialog in this one's place (return DialogResult::Replace)
+    DialogResult replaceWith(GuiDialog* d) { gui.nextDialog.reset(d); return DialogResult::Replace; }
 };
+
+class GameGenieDialog;
+static GuiDialog* newGameGenieDialog(Gui& g, const std::string& msg = "", bool error = false);
 
 // --- message box
 class MessageDialog : public GuiDialog
@@ -568,9 +573,12 @@ private:
 class FileDialog : public GuiDialog
 {
 public:
-    FileDialog(Gui& g) : GuiDialog(g, "Load Game", 244, 230)
+    // cheats: pick a Nestopia cheat file (.xml) to import, then back to
+    // the Game Genie dialog
+    FileDialog(Gui& g, bool cheats = false)
+        : GuiDialog(g, cheats ? "Import Nestopia Cheats" : "Load Game", 244, 230), cheatMode(cheats)
     {
-        std::string start = gui.host.gameDirectory();
+        std::string start = cheatMode && !lastCheatDir().empty() ? lastCheatDir() : gui.host.gameDirectory();
         if (start.empty() || !readDir(start)) {
             char cwd[1024];
             if (getcwd(cwd, sizeof(cwd))) start = cwd; else start = ".";
@@ -619,8 +627,9 @@ public:
         openBtn.draw(openBtn.hit(mx(), my()));
         cancelBtn.draw(cancelBtn.hit(mx(), my()));
         char info[48];
-        if (filter.empty()) snprintf(info, sizeof(info), "%d games", games);
-        else snprintf(info, sizeof(info), "%d of %d games", games, totalGames);
+        const char* what = cheatMode ? "files" : "games";
+        if (filter.empty()) snprintf(info, sizeof(info), "%d %s", games, what);
+        else snprintf(info, sizeof(info), "%d of %d %s", games, totalGames, what);
         text(x + 6, y + h - 14, info, C_GRAY);
     }
 
@@ -630,7 +639,7 @@ public:
             case GuiEvent::MouseDown:
                 if (e.button != 1) break;
                 if (openBtn.hit(e.x, e.y)) return activate();
-                if (cancelBtn.hit(e.x, e.y)) return DialogResult::Close;
+                if (cancelBtn.hit(e.x, e.y)) return cancel();
                 if (!filter.empty() && inside(e.x, e.y, sx + sw - 12, sy, 12, sh)) { setFilter(""); break; }
                 if (list.mouseDown(e.x, e.y)) {
                     int r = list.rowAt(e.x, e.y);
@@ -654,7 +663,7 @@ public:
                 break;
             case GuiEvent::KeyDown:
                 if (e.scancode == SDL_SCANCODE_ESCAPE) {
-                    if (filter.empty()) return DialogResult::Close;
+                    if (filter.empty()) return cancel();
                     setFilter("");
                     break;
                 }
@@ -690,6 +699,14 @@ private:
     int games = 0;
     int lastClickRow = -1;
     uint32_t lastClickTime = 0;
+    bool cheatMode = false;
+
+    static std::string& lastCheatDir() { static std::string d; return d; }
+    DialogResult cancel()
+    {
+        if (cheatMode) return replaceWith(newGameGenieDialog(gui));
+        return DialogResult::Close;
+    }
 
     static std::string normalize(std::string p)
     {
@@ -717,10 +734,11 @@ private:
         for (auto& c : s) c = (char)tolower((unsigned char)c);
         return s;
     }
-    static bool isGame(const std::string& name)
+    bool isGame(const std::string& name) const
     {
         std::string l = lower(name);
-        return l.size() > 4 && l.compare(l.size() - 4, 4, ".nes") == 0;
+        const char* ext = cheatMode ? ".xml" : ".nes";
+        return l.size() > 4 && l.compare(l.size() - 4, 4, ext) == 0;
     }
 
     bool readDir(const std::string& p)
@@ -873,6 +891,18 @@ private:
                 return DialogResult::Keep;
             case E_FILE: {
                 std::string file = join(path, en.name);
+                if (cheatMode) {
+                    int skipped = 0;
+                    int n = gui.host.ggImport(file, skipped);
+                    if (n < 0) {
+                        gui.showMessage("Error", en.name + " is not a Nestopia cheat file.");
+                        return DialogResult::Keep;
+                    }
+                    lastCheatDir() = path;
+                    std::string msg = "Imported " + std::to_string(n) + (n == 1 ? " code" : " codes");
+                    if (skipped) msg += ", " + std::to_string(skipped) + " unusable";
+                    return replaceWith(newGameGenieDialog(gui, msg, n == 0));
+                }
                 if (gui.host.loadGame(file)) {
                     gui.host.setGameDirectory(path);
                     return DialogResult::CloseGui;
@@ -1490,7 +1520,8 @@ private:
 class GameGenieDialog : public GuiDialog
 {
 public:
-    GameGenieDialog(Gui& g) : GuiDialog(g, "Game Genie Codes", 200, 172) {}
+    GameGenieDialog(Gui& g, const std::string& m = "", bool error = false)
+        : GuiDialog(g, "Game Genie Codes", 244, 204), msg(m), msgError(error) {}
     void draw(uint32_t now) override
     {
         place();
@@ -1498,6 +1529,7 @@ public:
         GuiHost& host = gui.host;
         int n = (int)host.ggCount();
         if (sel >= n) sel = n - 1;
+        if (sel < 0 && n > 0) sel = 0;
 
         text(x + 6, y + 16, "Code:", C_TEXT);
         int ex = x + 40, ey = y + 14, ew = 70;
@@ -1520,15 +1552,38 @@ public:
             int ry = ly + 2 + (i - scroll) * LINE_H;
             uint16_t col = C_TEXT;
             if (i == sel) { fill(lx + 2, ry, lw - 4, LINE_H, C_TITLE); col = C_WHITE; }
-            text(lx + 4, ry + 1, std::string(host.ggEnabled(i) ? "[x] " : "[ ] ") + host.ggCode(i), col);
+            std::string row = std::string(host.ggEnabled(i) ? "[x] " : "[ ] ") + host.ggCode(i);
+            std::string desc = host.ggDescription(i);
+            if (!desc.empty()) row += " " + desc;
+            text(lx + 4, ry + 1, fitText(row, lw - 8), col);
         }
 
         int by = y + h - 17;
-        remove.set(x + 6, by, 56, "Remove");
-        clear.set(x + 68, by, 56, "Clear");
-        done.set(x + w - 62, by, 56, "Close");
+
+        // the selected code's whole description, wrapped
+        int dy = ly + ROWS * LINE_H + 8;
+        int lines = std::max(1, std::min(4, (by - 3 - dy - 4) / LINE_H));
+        fill(lx, dy, lw, lines * LINE_H + 4, C_WHITE);
+        bevel(lx, dy, lw, lines * LINE_H + 4, false);
+        if (sel >= 0 && sel < n) {
+            std::string desc = host.ggDescription(sel);
+            if (desc.empty()) text(lx + 4, dy + 3, "(no description)", C_GRAY);
+            std::vector<std::string> wrapped = wrapText(desc, (lw - 8) / CHAR_W);
+            for (int i = 0; i < (int)wrapped.size() && i < lines; i++) {
+                std::string ln = wrapped[i];
+                if (i == lines - 1 && (int)wrapped.size() > lines) ln = fitText(ln + " " + wrapped[i + 1] + " ", lw - 8);
+                text(lx + 4, dy + 3 + i * LINE_H, ln, C_TEXT);
+            }
+        } else {
+            text(lx + 4, dy + 3, "Select a code to see its description", C_GRAY);
+        }
+        remove.set(x + 6, by, 52, "Remove");
+        clear.set(x + 62, by, 52, "Clear");
+        importBtn.set(x + 118, by, 64, "Import...");
+        done.set(x + w - 58, by, 52, "Close");
         remove.draw(remove.hit(mx(), my()));
         clear.draw(clear.hit(mx(), my()));
+        importBtn.draw(importBtn.hit(mx(), my()));
         done.draw(done.hit(mx(), my()));
     }
     DialogResult handle(const GuiEvent& e, uint32_t) override
@@ -1562,6 +1617,7 @@ public:
         if (e.type != GuiEvent::MouseDown || e.button != 1) return DialogResult::Keep;
         if (add.hit(e.x, e.y)) addEntry();
         else if (done.hit(e.x, e.y)) return DialogResult::Close;
+        else if (importBtn.hit(e.x, e.y)) return replaceWith(new FileDialog(gui, true));
         else if (remove.hit(e.x, e.y)) { if (sel >= 0 && sel < n) host.ggRemove(sel); }
         else if (clear.hit(e.x, e.y)) { host.ggClear(); sel = -1; scroll = 0; msg = "All codes removed"; msgError = false; }
         else if (inside(e.x, e.y, lx, ly + 2, lw, ROWS * LINE_H)) {
@@ -1579,7 +1635,32 @@ private:
     std::string entry, msg;
     bool msgError = false;
     int sel = -1, scroll = 0, lx = 0, ly = 0, lw = 0;
-    Button add, remove, clear, done;
+    Button add, remove, clear, importBtn, done;
+
+    // Word wrap to lines of at most cols characters (long words are split)
+    static std::vector<std::string> wrapText(const std::string& s, int cols)
+    {
+        std::vector<std::string> out;
+        std::string line;
+        size_t i = 0;
+        while (i < s.size()) {
+            while (i < s.size() && s[i] == ' ') i++;
+            size_t j = s.find(' ', i);
+            std::string word = s.substr(i, j == std::string::npos ? std::string::npos : j - i);
+            i = (j == std::string::npos) ? s.size() : j;
+            if (word.empty()) continue;
+            while ((int)word.size() > cols) {             // longer than a line
+                if (!line.empty()) { out.push_back(line); line.clear(); }
+                out.push_back(word.substr(0, cols));
+                word = word.substr(cols);
+            }
+            if (line.empty()) line = word;
+            else if ((int)(line.size() + 1 + word.size()) <= cols) line += " " + word;
+            else { out.push_back(line); line = word; }
+        }
+        if (!line.empty()) out.push_back(line);
+        return out;
+    }
 
     void addEntry()
     {
@@ -1711,6 +1792,11 @@ void Gui::openGameBrowser()
 {
     open();
     dialog.reset(new FileDialog(*this));
+}
+
+static GuiDialog* newGameGenieDialog(Gui& g, const std::string& msg, bool error)
+{
+    return new GameGenieDialog(g, msg, error);
 }
 
 void Gui::openGameGenie()
@@ -1941,6 +2027,7 @@ bool Gui::handle(const GuiEvent& e, uint32_t now)
         DialogResult r = dialog->handle(ev, now);
         if (r == DialogResult::Close) dialog.reset();
         else if (r == DialogResult::CloseGui) { dialog.reset(); barOpen = false; openMenu = -1; }
+        else if (r == DialogResult::Replace) dialog = std::move(nextDialog);
         return true;
     }
 

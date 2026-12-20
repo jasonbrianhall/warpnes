@@ -1308,8 +1308,8 @@ void GTKMainWindow::show_game_genie_dialog() {
     gtk_box_append(GTK_BOX(entry_box), code_row);
     gtk_box_append(GTK_BOX(code_row), gtk_label_new("Code:"));
     data->code_entry = gtk_entry_new();
-    gtk_entry_set_max_length(GTK_ENTRY(data->code_entry), 8);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(data->code_entry), "SXIOPO (6 or 8 letters)");
+    gtk_entry_set_max_length(GTK_ENTRY(data->code_entry), 16);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(data->code_entry), "SXIOPO (6 or 8 letters), or 075A=09 / 075A?05=09");
     gtk_widget_set_hexpand(data->code_entry, TRUE);
     gtk_box_append(GTK_BOX(code_row), data->code_entry);
 
@@ -1344,7 +1344,7 @@ void GTKMainWindow::show_game_genie_dialog() {
 
     GtkWidget* actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_append(GTK_BOX(content), actions);
-    add_button(actions, "Load from File", G_CALLBACK(on_load_game_genie_file), data);
+    add_button(actions, "Load / Import (.gg, Nestopia .xml)...", G_CALLBACK(on_load_game_genie_file), data);
     add_button(actions, "Save to File", G_CALLBACK(on_save_game_genie_file), data);
     add_button(actions, "Remove Selected", G_CALLBACK(on_remove_game_genie_code), data);
     add_button(actions, "Clear All", G_CALLBACK(on_clear_game_genie_codes), data);
@@ -1418,8 +1418,10 @@ void GTKMainWindow::on_add_game_genie_code(GtkButton*, gpointer user_data) {
         data->window->set_status_message(("Added Game Genie code: " + code).c_str());
     } else {
         GtkAlertDialog* alert = gtk_alert_dialog_new("Invalid Game Genie code format.");
-        gtk_alert_dialog_set_detail(alert, "Codes must be 6 or 8 letters using only: "
-                                           "A P Z L G I T Y E O X U K S V N");
+        gtk_alert_dialog_set_detail(alert, "Game Genie codes are 6 or 8 letters using only: "
+                                           "A P Z L G I T Y E O X U K S V N\n"
+                                           "Raw codes are hex: address=value or address?compare=value "
+                                           "(e.g. 075A=09), not at $2000-$401F.");
         gtk_alert_dialog_show(alert, parent);
         g_object_unref(alert);
     }
@@ -1510,16 +1512,26 @@ void GTKMainWindow::on_save_game_genie_file(GtkButton*, gpointer user_data) {
     static_cast<GameGenieDialogData*>(user_data)->window->save_game_genie_codes_file();
 }
 
-static GtkFileDialog* make_gg_file_dialog(const char* title) {
+// forLoad: Nestopia cheat files (.xml) too, which loading imports
+static GtkFileDialog* make_gg_file_dialog(const char* title, bool forLoad = false) {
     GtkFileDialog* dialog = gtk_file_dialog_new();
     gtk_file_dialog_set_title(dialog, title);
-    GtkFileFilter* filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, "Game Genie Files (*.gg)");
-    gtk_file_filter_add_pattern(filter, "*.gg");
     GListStore* filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
-    g_list_store_append(filters, filter);
+    auto addFilter = [filters](const char* name, std::initializer_list<const char*> patterns) {
+        GtkFileFilter* filter = gtk_file_filter_new();
+        gtk_file_filter_set_name(filter, name);
+        for (const char* p : patterns) gtk_file_filter_add_pattern(filter, p);
+        g_list_store_append(filters, filter);
+        g_object_unref(filter);
+    };
+    if (forLoad) {
+        addFilter("Cheat Files (*.gg, *.xml)", {"*.gg", "*.xml", "*.GG", "*.XML"});
+        addFilter("Game Genie Files (*.gg)", {"*.gg"});
+        addFilter("Nestopia Cheat Files (*.xml)", {"*.xml", "*.XML"});
+    } else {
+        addFilter("Game Genie Files (*.gg)", {"*.gg"});
+    }
     gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
-    g_object_unref(filter);
     g_object_unref(filters);
     return dialog;
 }
@@ -1528,7 +1540,7 @@ void GTKMainWindow::load_game_genie_codes_file(std::function<void()> on_done) {
     if (!gameGenie) return;
 
     struct LoadRequest { GTKMainWindow* self; std::function<void()> on_done; };
-    GtkFileDialog* dialog = make_gg_file_dialog("Load Game Genie Codes");
+    GtkFileDialog* dialog = make_gg_file_dialog("Load Codes or Import Nestopia Cheats", true);
     gtk_file_dialog_open(dialog, GTK_WINDOW(window), nullptr,
         [](GObject* source, GAsyncResult* result, gpointer d) {
             LoadRequest* req = static_cast<LoadRequest*>(d);
@@ -1536,10 +1548,10 @@ void GTKMainWindow::load_game_genie_codes_file(std::function<void()> on_done) {
             if (file && req->self->gameGenie) {
                 char* path = g_file_get_path(file);
                 if (path && req->self->gameGenie->loadCodesFromFile(path)) {
-                    req->self->set_status_message((std::string("Loaded Game Genie codes from ") + path).c_str());
+                    req->self->set_status_message((std::string("Loaded cheat codes from ") + path).c_str());
                     if (req->on_done) req->on_done();
                 } else {
-                    req->self->show_message("Failed to load Game Genie codes file.");
+                    req->self->show_message("Couldn't load any codes from that file (a .gg file, or a Nestopia cheat .xml file).");
                 }
                 g_free(path);
             }

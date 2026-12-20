@@ -93,6 +93,10 @@ public:
     virtual void ggToggle(size_t) {}
     virtual void ggRemove(size_t) {}
     virtual void ggClear() {}
+    virtual std::string ggDescription(size_t) { return ""; }
+    // Import a Nestopia cheat file (.xml): codes added, or -1 if it isn't one;
+    // skipped: cheats in it that couldn't be used
+    virtual int ggImport(const std::string&, int& skipped) { skipped = 0; return -1; }
 
     // Rewind menu: snapshots 0..rewindCount()-1, oldest first, and one more
     // (index rewindCount()) for now. rewindThumb: 128x120 RGB565.
@@ -165,6 +169,7 @@ private:
     int openMenu = -1;       // drop-down showing
     int hotItem = -1;
     std::unique_ptr<GuiDialog> dialog;
+    std::unique_ptr<GuiDialog> nextDialog;      // takes over on DialogResult::Replace
     std::unique_ptr<GuiDialog> pendingMessage;  // message box over the dialog
     int mouseX = 128, mouseY = 120;
     uint32_t lastMouseMove = 0;

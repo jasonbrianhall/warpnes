@@ -3,6 +3,8 @@
 #include <iomanip>
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <sstream>
 
 GameGenie::GameGenie(WarpNES* nes) : nesEmulator(nes) {
     // Initialize the Game Genie decode table
@@ -17,26 +19,37 @@ GameGenie::~GameGenie() {
     clearAllCodes();
 }
 
-bool GameGenie::addCode(const std::string& code, const std::string& description) {
-    if (!isValidCode(code)) {
-        std::cerr << "Invalid Game Genie code: " << code << std::endl;
-        return false;
-    }
-
+bool GameGenie::addCode(const std::string& code, const std::string& description, bool enabled) {
     GameGenieCode ggCode;
-    if (!decodeCode(code, ggCode)) {
-        std::cerr << "Failed to decode Game Genie code: " << code << std::endl;
-        return false;
+    std::string key;
+    if (parseRawCode(code, ggCode)) {
+        // $2000-$401F are the PPU, sound and I/O registers: not RAM to keep
+        // a value in, and not ROM to patch
+        if (ggCode.address >= 0x2000 && ggCode.address < 0x4020) {
+            std::cerr << "Unsupported cheat address (registers): " << code << std::endl;
+            return false;
+        }
+        key = formatRawCode(ggCode.address, ggCode.value, ggCode.hasCompare, ggCode.compareValue);
+    } else {
+        if (!isValidCode(code)) {
+            std::cerr << "Invalid Game Genie code: " << code << std::endl;
+            return false;
+        }
+        if (!decodeCode(code, ggCode)) {
+            std::cerr << "Failed to decode Game Genie code: " << code << std::endl;
+            return false;
+        }
+        key = cleanupCode(code);
     }
 
-    ggCode.originalCode = code;
+    ggCode.originalCode = key;
     ggCode.description = description;
-    ggCode.enabled = true;
+    ggCode.enabled = enabled;
 
     // Check if code already exists
     auto it = std::find_if(codes.begin(), codes.end(),
         [&](const GameGenieCode& existing) {
-            return existing.originalCode == code;
+            return existing.originalCode == key;
         });
 
     GameGenieCode* stored;
@@ -56,19 +69,24 @@ bool GameGenie::addCode(const std::string& code, const std::string& description)
 
     // Apply through the stored copy: applyCode records the original ROM
     // value in it, which disabling or removing the code needs to restore
-    applyCode(*stored);
+    if (stored->enabled) applyCode(*stored);
+    syncPokes();
     return true;
 }
 
 bool GameGenie::removeCode(const std::string& code) {
     auto it = std::find_if(codes.begin(), codes.end(),
         [&](const GameGenieCode& existing) {
-            return existing.originalCode == code;
+            GameGenieCode raw;
+            if (parseRawCode(code, raw))
+                return existing.originalCode == formatRawCode(raw.address, raw.value, raw.hasCompare, raw.compareValue);
+            return existing.originalCode == cleanupCode(code);
         });
 
     if (it != codes.end()) {
-        restoreCode(*it);
+        if (it->enabled) restoreCode(*it);
         codes.erase(it);
+        syncPokes();
         std::cout << "Removed Game Genie code: " << code << std::endl;
         return true;
     }
@@ -79,7 +97,10 @@ bool GameGenie::removeCode(const std::string& code) {
 void GameGenie::enableCode(const std::string& code, bool enable) {
     auto it = std::find_if(codes.begin(), codes.end(),
         [&](const GameGenieCode& existing) {
-            return existing.originalCode == code;
+            GameGenieCode raw;
+            if (parseRawCode(code, raw))
+                return existing.originalCode == formatRawCode(raw.address, raw.value, raw.hasCompare, raw.compareValue);
+            return existing.originalCode == cleanupCode(code);
         });
 
     if (it != codes.end()) {
@@ -92,6 +113,7 @@ void GameGenie::enableCode(const std::string& code, bool enable) {
                 restoreCode(*it);
                 std::cout << "Disabled Game Genie code: " << code << std::endl;
             }
+            syncPokes();
         }
     }
 }
@@ -104,6 +126,7 @@ void GameGenie::clearAllCodes() {
         }
     }
     codes.clear();
+    syncPokes();
     std::cout << "Cleared all Game Genie codes" << std::endl;
 }
 
@@ -304,6 +327,7 @@ bool GameGenie::decode8LetterCode(const std::string& code, GameGenieCode& ggCode
 }
 
 bool GameGenie::applyCode(const GameGenieCode& code) {
+    if (code.isPoke()) return true;   // the emulator applies it (syncPokes)
     if (!nesEmulator || !nesEmulator->isROMLoaded()) {
         std::cerr << "Error: No ROM loaded, cannot apply Game Genie code" << std::endl;
         return false;
@@ -352,6 +376,7 @@ bool GameGenie::applyCode(const GameGenieCode& code) {
 
 
 void GameGenie::restoreCode(const GameGenieCode& code) {
+    if (code.isPoke()) return;        // nothing in the ROM to put back
     if (!nesEmulator || !nesEmulator->isROMLoaded()) {
         return;
     }
@@ -474,51 +499,65 @@ void GameGenie::reapplyAllCodes() {
             applyCode(code);
         }
     }
+    syncPokes();
 }
 
 bool GameGenie::loadCodesFromFile(const std::string& filename) {
-    std::ifstream file(filename);
+    std::ifstream file(filename, std::ios::binary);
     if (!file.is_open()) {
         std::cerr << "Error: Cannot open Game Genie codes file: " << filename << std::endl;
         return false;
     }
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    std::string contents = buffer.str();
+    file.close();
 
+    // A Nestopia cheat file (.xml): import it
+    int imported = importNestopiaXMLText(contents);
+    if (imported >= 0) {
+        std::cout << "Imported " << imported << " Nestopia cheats from " << filename << std::endl;
+        return imported > 0;
+    }
+
+    std::istringstream lines(contents);
     std::string line;
-    int lineNumber = 0;
     int codesLoaded = 0;
     
-    while (std::getline(file, line)) {
-        lineNumber++;
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         
         // Skip empty lines and comments
         if (line.empty() || line[0] == '#' || line[0] == ';') {
             continue;
         }
+
+        // "-CODE": saved switched off
+        bool enabled = true;
+        size_t first = line.find_first_not_of(" \t");
+        if (first != std::string::npos && line[first] == '-') {
+            enabled = false;
+            line.erase(0, first + 1);
+        }
         
         // Parse line format: "CODE:Description"
+        std::string code = line, description = "Loaded from file";
         size_t colonPos = line.find(':');
-        if (colonPos == std::string::npos) {
-            // Try without description
-            if (addCode(line, "Loaded from file")) {
-                codesLoaded++;
-            }
-        } else {
-            std::string code = line.substr(0, colonPos);
-            std::string description = line.substr(colonPos + 1);
-            
-            // Trim whitespace
-            code.erase(0, code.find_first_not_of(" \t"));
-            code.erase(code.find_last_not_of(" \t") + 1);
-            description.erase(0, description.find_first_not_of(" \t"));
-            description.erase(description.find_last_not_of(" \t") + 1);
-            
-            if (addCode(code, description)) {
-                codesLoaded++;
-            }
+        if (colonPos != std::string::npos) {
+            code = line.substr(0, colonPos);
+            description = line.substr(colonPos + 1);
+        }
+        // Trim whitespace
+        code.erase(0, code.find_first_not_of(" \t"));
+        code.erase(code.find_last_not_of(" \t") + 1);
+        description.erase(0, description.find_first_not_of(" \t"));
+        description.erase(description.find_last_not_of(" \t") + 1);
+        if (code.empty()) continue;
+
+        if (addCode(code, description, enabled)) {
+            codesLoaded++;
         }
     }
-    
-    file.close();
     
     std::cout << "Loaded " << codesLoaded << " Game Genie codes from " << filename << std::endl;
     return codesLoaded > 0;
@@ -533,10 +572,12 @@ bool GameGenie::saveCodesToFile(const std::string& filename) const {
     
     file << "# Game Genie Codes\n";
     file << "# Format: CODE:Description\n";
+    file << "# CODE: 6 or 8 Game Genie letters, or AAAA=VV / AAAA?CC=VV (hex address,\n";
+    file << "# value, compare). A '-' before the code: switched off.\n";
     file << "#\n";
     
     for (const auto& code : codes) {
-        file << code.originalCode << ":" << code.description << "\n";
+        file << (code.enabled ? "" : "-") << code.originalCode << ":" << code.description << "\n";
     }
     
     file.close();
@@ -570,6 +611,7 @@ bool GameGenie::toggleCode(size_t index) {
     } else {
         restoreCode(codes[index]);
     }
+    syncPokes();
     
     return true;
 }
@@ -582,10 +624,357 @@ bool GameGenie::removeCodeByIndex(size_t index) {
     }
     
     codes.erase(codes.begin() + index);
+    syncPokes();
     return true;
 }
 
 bool GameGenie::isCodeEnabled(size_t index) const {
     if (index >= codes.size()) return false;
     return codes[index].enabled;
+}
+
+// ---------------------------------------------------------------------------
+// Raw codes ("AAAA=VV", "AAAA?CC=VV")
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// Hex number at s[pos], '$' or "0x" allowed before it, at most maxDigits
+bool readHex(const std::string& s, size_t& pos, int maxDigits, unsigned& out) {
+    while (pos < s.size() && std::isspace((unsigned char)s[pos])) pos++;
+    if (pos < s.size() && s[pos] == '$') pos++;
+    else if (pos + 1 < s.size() && s[pos] == '0' && (s[pos + 1] == 'x' || s[pos + 1] == 'X')) pos += 2;
+    int digits = 0;
+    out = 0;
+    while (pos < s.size() && std::isxdigit((unsigned char)s[pos])) {
+        if (++digits > maxDigits) return false;
+        char c = (char)std::toupper((unsigned char)s[pos++]);
+        out = out * 16 + (unsigned)(c <= '9' ? c - '0' : c - 'A' + 10);
+    }
+    while (pos < s.size() && std::isspace((unsigned char)s[pos])) pos++;
+    return digits > 0;
+}
+
+} // namespace
+
+bool GameGenie::parseRawCode(const std::string& code, GameGenieCode& ggCode) {
+    if (code.find('=') == std::string::npos) return false;
+    size_t pos = 0;
+    unsigned address = 0, value = 0, compare = 0;
+    bool hasCompare = false;
+    if (!readHex(code, pos, 4, address)) return false;
+    if (pos < code.size() && code[pos] == '?') {
+        pos++;
+        if (!readHex(code, pos, 2, compare)) return false;
+        hasCompare = true;
+    }
+    if (pos >= code.size() || code[pos] != '=') return false;
+    pos++;
+    if (!readHex(code, pos, 2, value) || pos != code.size()) return false;
+
+    ggCode.raw = true;
+    ggCode.address = (uint16_t)address;
+    ggCode.value = (uint8_t)value;
+    ggCode.hasCompare = hasCompare;
+    ggCode.compareValue = (uint8_t)compare;
+    return true;
+}
+
+std::string GameGenie::formatRawCode(uint16_t address, uint8_t value, bool hasCompare, uint8_t compare) {
+    char buf[16];
+    if (hasCompare) snprintf(buf, sizeof(buf), "%04X?%02X=%02X", address, compare, value);
+    else snprintf(buf, sizeof(buf), "%04X=%02X", address, value);
+    return buf;
+}
+
+void GameGenie::syncPokes() {
+    if (!nesEmulator) return;
+    std::vector<WarpNES::CheatPoke> pokes;
+    for (const auto& code : codes) {
+        if (!code.enabled || !code.isPoke()) continue;
+        WarpNES::CheatPoke p;
+        p.address = code.address;
+        p.value = code.value;
+        p.compare = code.compareValue;
+        p.useCompare = code.hasCompare;
+        pokes.push_back(p);
+    }
+    if (pokes.size() > (size_t)WarpNES::MAX_CHEAT_POKES)
+        std::cerr << "Warning: only the first " << WarpNES::MAX_CHEAT_POKES
+                  << " RAM cheats are used (" << pokes.size() << " are on)" << std::endl;
+    nesEmulator->setCheatPokes(pokes.data(), (int)pokes.size());
+}
+
+// Pro Action Rocky: 8 hex digits, scrambled (as Nestopia decodes them)
+std::string GameGenie::decodeProActionRocky(const std::string& code) {
+    static const uint8_t shifts[31] = {
+         3, 13, 14,  1,  6,  9,  5,  0,
+        12,  7,  2,  8, 10, 11,  4, 19,
+        21, 23, 22, 20, 17, 16, 18, 29,
+        31, 24, 26, 25, 30, 27, 28
+    };
+    std::string hex;
+    for (char c : code) {
+        if (std::isxdigit((unsigned char)c)) hex += c;
+        else if (!std::isspace((unsigned char)c) && c != '-') return "";
+    }
+    if (hex.size() != 8) return "";
+    uint32_t input = (uint32_t)std::strtoul(hex.c_str(), nullptr, 16);
+    uint32_t output = 0, key = 0xFCBDD274;
+    for (int i = 30; i >= 0; i--, input <<= 1, key <<= 1) {
+        if ((key ^ input) & 0x80000000u) {
+            output |= 1u << shifts[i];
+            key ^= 0xB8309722u;
+        }
+    }
+    return formatRawCode((uint16_t)((output & 0x7FFF) | 0x8000),
+                         (uint8_t)(output >> 24), true, (uint8_t)(output >> 16));
+}
+
+// ---------------------------------------------------------------------------
+// Nestopia cheat files
+// ---------------------------------------------------------------------------
+
+namespace {
+
+void appendUtf8(std::string& out, uint32_t cp) {
+    if (cp < 0x80) out += (char)cp;
+    else if (cp < 0x800) { out += (char)(0xC0 | (cp >> 6)); out += (char)(0x80 | (cp & 0x3F)); }
+    else if (cp < 0x10000) {
+        out += (char)(0xE0 | (cp >> 12)); out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    } else {
+        out += (char)(0xF0 | (cp >> 18)); out += (char)(0x80 | ((cp >> 12) & 0x3F));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F)); out += (char)(0x80 | (cp & 0x3F));
+    }
+}
+
+// The file as UTF-8 (Nestopia reads UTF-8 and UTF-16 files)
+std::string toUtf8(const std::string& in) {
+    const unsigned char* b = (const unsigned char*)in.data();
+    size_t n = in.size();
+    if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) return in.substr(3);
+    bool le = false, be = false;
+    size_t start = 0;
+    if (n >= 2 && b[0] == 0xFF && b[1] == 0xFE) { le = true; start = 2; }
+    else if (n >= 2 && b[0] == 0xFE && b[1] == 0xFF) { be = true; start = 2; }
+    else if (n >= 2 && b[0] == '<' && b[1] == 0) le = true;
+    else if (n >= 2 && b[0] == 0 && b[1] == '<') be = true;
+    if (!le && !be) return in;
+    std::string out;
+    for (size_t i = start; i + 1 < n; i += 2) {
+        uint32_t u = le ? (b[i] | (b[i + 1] << 8)) : ((b[i] << 8) | b[i + 1]);
+        if (u >= 0xD800 && u < 0xDC00 && i + 3 < n) {
+            uint32_t lo = le ? (b[i + 2] | (b[i + 3] << 8)) : ((b[i + 2] << 8) | b[i + 3]);
+            if (lo >= 0xDC00 && lo < 0xE000) {
+                u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
+                i += 2;
+            }
+        }
+        appendUtf8(out, u);
+    }
+    return out;
+}
+
+std::string decodeEntities(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] != '&') { out += s[i]; continue; }
+        size_t semi = s.find(';', i);
+        if (semi == std::string::npos || semi - i > 10) { out += s[i]; continue; }
+        std::string ent = s.substr(i + 1, semi - i - 1);
+        if (ent == "amp") out += '&';
+        else if (ent == "lt") out += '<';
+        else if (ent == "gt") out += '>';
+        else if (ent == "quot") out += '"';
+        else if (ent == "apos") out += '\'';
+        else if (ent.size() > 1 && ent[0] == '#') {
+            uint32_t cp = (ent[1] == 'x' || ent[1] == 'X')
+                ? (uint32_t)std::strtoul(ent.c_str() + 2, nullptr, 16)
+                : (uint32_t)std::strtoul(ent.c_str() + 1, nullptr, 10);
+            if (cp) appendUtf8(out, cp);
+        } else { out += s[i]; continue; }
+        i = semi;
+    }
+    return out;
+}
+
+// Spaces, tabs and line breaks run together into single spaces, none at the ends
+std::string tidy(const std::string& s) {
+    std::string out;
+    bool space = false;
+    for (char c : s) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { space = !out.empty(); continue; }
+        if (space) { out += ' '; space = false; }
+        out += c;
+    }
+    return out;
+}
+
+bool isNameEnd(char c) {
+    return c == '>' || c == '/' || std::isspace((unsigned char)c);
+}
+
+// Text of the first <tag>...</tag> in xml[begin, end)
+bool childText(const std::string& xml, size_t begin, size_t end, const std::string& tag, std::string& out) {
+    std::string open = "<" + tag;
+    size_t p = begin;
+    while ((p = xml.find(open, p)) != std::string::npos && p < end) {
+        size_t after = p + open.size();
+        if (after < end && isNameEnd(xml[after])) break;
+        p = after;
+    }
+    if (p == std::string::npos || p >= end) return false;
+    size_t gt = xml.find('>', p);
+    if (gt == std::string::npos || gt >= end) return false;
+    if (xml[gt - 1] == '/') { out.clear(); return true; }   // <tag/>
+    size_t close = xml.find("</" + tag, gt);
+    if (close == std::string::npos || close > end) return false;
+    std::string text = xml.substr(gt + 1, close - gt - 1);
+    size_t cd = text.find("<![CDATA[");
+    if (cd != std::string::npos) {
+        size_t cdEnd = text.find("]]>", cd);
+        out = text.substr(cd + 9, (cdEnd == std::string::npos ? text.size() : cdEnd) - cd - 9);
+    } else {
+        out = decodeEntities(text);
+    }
+    return true;
+}
+
+bool attribute(const std::string& startTag, const std::string& name, std::string& out) {
+    size_t p = 0;
+    while ((p = startTag.find(name, p)) != std::string::npos) {
+        bool startOk = p > 0 && std::isspace((unsigned char)startTag[p - 1]);
+        size_t q = p + name.size();
+        while (q < startTag.size() && std::isspace((unsigned char)startTag[q])) q++;
+        if (startOk && q < startTag.size() && startTag[q] == '=') {
+            q++;
+            while (q < startTag.size() && std::isspace((unsigned char)startTag[q])) q++;
+            if (q < startTag.size() && (startTag[q] == '"' || startTag[q] == '\'')) {
+                size_t e = startTag.find(startTag[q], q + 1);
+                if (e == std::string::npos) return false;
+                out = decodeEntities(startTag.substr(q + 1, e - q - 1));
+                return true;
+            }
+        }
+        p = q;
+    }
+    return false;
+}
+
+// Number as Nestopia writes them ("0x075A"); "$075A", "075A" and decimal too
+bool parseNumber(const std::string& text, unsigned max, unsigned& out) {
+    std::string s = tidy(text);
+    if (s.empty()) return false;
+    int base = 10;
+    size_t i = 0;
+    if (s[0] == '$') { base = 16; i = 1; }
+    else if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; i = 2; }
+    else {
+        for (char c : s) if (std::isxdigit((unsigned char)c) && !std::isdigit((unsigned char)c)) base = 16;
+    }
+    if (i >= s.size()) return false;
+    char* end = nullptr;
+    unsigned long v = std::strtoul(s.c_str() + i, &end, base);
+    if (*end != '\0' || v > max) return false;
+    out = (unsigned)v;
+    return true;
+}
+
+} // namespace
+
+int GameGenie::importNestopiaXML(const std::string& filename, int* skipped) {
+    std::ifstream file(filename, std::ios::binary);
+    if (!file.is_open()) {
+        std::cerr << "Error: Cannot open cheat file: " << filename << std::endl;
+        return -1;
+    }
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    return importNestopiaXMLText(buffer.str(), skipped);
+}
+
+int GameGenie::importNestopiaXMLText(const std::string& contents, int* skipped) {
+    if (skipped) *skipped = 0;
+    std::string xml = toUtf8(contents);
+
+    // Comments out of the way
+    for (size_t c; (c = xml.find("<!--")) != std::string::npos; ) {
+        size_t e = xml.find("-->", c);
+        xml.erase(c, e == std::string::npos ? std::string::npos : e + 3 - c);
+    }
+
+    // Root element (after the <?xml ...?> declaration) must be <cheats>
+    size_t p = 0;
+    for (;;) {
+        p = xml.find('<', p);
+        if (p == std::string::npos) return -1;
+        if (p + 1 < xml.size() && (xml[p + 1] == '?' || xml[p + 1] == '!')) { p++; continue; }
+        break;
+    }
+    if (xml.compare(p, 7, "<cheats") != 0 || p + 7 >= xml.size() || !isNameEnd(xml[p + 7])) return -1;
+
+    int imported = 0, bad = 0;
+    p += 7;
+    while ((p = xml.find("<cheat", p)) != std::string::npos) {
+        size_t nameEnd = p + 6;
+        if (nameEnd >= xml.size() || !isNameEnd(xml[nameEnd])) { p = nameEnd; continue; }
+        size_t gt = xml.find('>', nameEnd);
+        if (gt == std::string::npos) break;
+        std::string startTag = xml.substr(p, gt - p);
+        if (xml[gt - 1] == '/') { p = gt; continue; }   // <cheat/>: nothing in it
+        size_t close = xml.find("</cheat>", gt);
+        if (close == std::string::npos) break;
+        size_t b = gt + 1, e = close;
+        p = close + 8;
+
+        std::string text, code;
+        unsigned address = 0, value = 0, compare = 0;
+        bool hasAddress = false, hasCompare = false, ok = true;
+
+        // Nestopia uses <address> (with <value>, <compare>) when it is
+        // there, otherwise <genie> or <rocky>
+        if (childText(xml, b, e, "address", text)) {
+            hasAddress = parseNumber(text, 0xFFFF, address);
+            if (childText(xml, b, e, "value", text) && !parseNumber(text, 0xFF, value)) ok = false;
+            if (childText(xml, b, e, "compare", text)) {
+                if (parseNumber(text, 0xFF, compare)) hasCompare = true;
+                else ok = false;
+            }
+            if (!hasAddress) ok = false;
+        }
+
+        std::string genie;
+        if (childText(xml, b, e, "genie", genie)) {
+            genie = cleanupCode(genie);
+            GameGenieCode g;
+            if (isValidCode(genie) && decodeCode(genie, g)) {
+                // Exported files give both: keep the Game Genie spelling
+                // when it is the same code
+                if (!hasAddress || (ok && g.address == address && g.value == value &&
+                                    g.hasCompare == hasCompare && (!hasCompare || g.compareValue == compare)))
+                    code = genie;
+            }
+        }
+        if (code.empty() && hasAddress && ok) {
+            code = formatRawCode((uint16_t)address, (uint8_t)value, hasCompare, (uint8_t)compare);
+        }
+        if (code.empty() && !hasAddress && childText(xml, b, e, "rocky", text)) {
+            code = decodeProActionRocky(text);
+        }
+
+        std::string description;
+        if (childText(xml, b, e, "description", text)) description = tidy(text);
+
+        std::string enabledAttr;
+        bool enabled = !(attribute(startTag, "enabled", enabledAttr) && tidy(enabledAttr) == "0");
+
+        if (!code.empty() && addCode(code, description, enabled)) imported++;
+        else {
+            bad++;
+            std::cerr << "Skipped cheat: " << (description.empty() ? "(no description)" : description) << std::endl;
+        }
+    }
+    if (skipped) *skipped = bad;
+    return imported;
 }
