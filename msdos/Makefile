@@ -31,8 +31,13 @@ SRC     := ../source
 SDL     := SDL3
 BUILD   := build
 
-DOS_TARGET      = warpnes.exe
-COFF_TARGET     = $(BUILD)/warpnes.coff
+# SNES=1 (or "make snes"): WarpSNES, the same front end with the SNES core
+# (../source/SNES); its objects and EXE are kept apart from WarpNES's.
+SNES ?=
+NAME            = $(if $(filter 1,$(SNES)),warpsnes,warpnes)
+OBJDIR          = $(BUILD)/$(if $(filter 1,$(SNES)),obj-snes,obj)
+DOS_TARGET      = $(NAME).exe
+COFF_TARGET     = $(BUILD)/$(NAME).coff
 SDL3_LIB        = $(BUILD)/libSDL3.a
 
 # The compiler: a local DJGPP cross compiler (i586-pc-msdosdjgpp-gcc on the
@@ -336,20 +341,40 @@ GAME_SRCS = \
   Rewind.cpp \
   DOSVideo.cpp
 
-OBJS = $(addprefix $(BUILD)/obj/,$(GAME_SRCS:.cpp=.o)) $(BUILD)/obj/sdl2_compat.o
+ifeq ($(SNES),1)
+GAME_SRCS = \
+  SNES/WarpSNES.cpp \
+  SNES/Cartridge.cpp \
+  SNES/Bus.cpp \
+  SNES/CPU65816.cpp \
+  SNES/PPU.cpp \
+  SNES/APU.cpp \
+  Configuration.cpp \
+  helper.cpp \
+  Emulation/ControllerSDL.cpp \
+  SDLMainWindow.cpp \
+  SDLGui.cpp \
+  XBRZScaler.cpp \
+  SDLInput.cpp \
+  Rewind.cpp \
+  DOSVideo.cpp
+CXXFLAGS += -DWARPSNES
+endif
 
-$(BUILD)/obj/%.o: $(SRC)/%.cpp
+OBJS = $(addprefix $(OBJDIR)/,$(GAME_SRCS:.cpp=.o)) $(OBJDIR)/sdl2_compat.o
+
+$(OBJDIR)/%.o: $(SRC)/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX_DOS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/obj/sdl2_compat.o: sdl2_compat.c compat/SDL2/SDL.h
+$(OBJDIR)/sdl2_compat.o: sdl2_compat.c compat/SDL2/SDL.h
 	@mkdir -p $(dir $@)
 	$(CC_DOS) $(CFLAGS) -c $< -o $@
 
 -include $(OBJS:.o=.d)
 
 ifneq ($(DOCKER),1)
-$(BUILD)/warpnes-go32.exe: $(OBJS) $(SDL3_LIB)
+$(BUILD)/$(NAME)-go32.exe: $(OBJS) $(SDL3_LIB)
 	$(CXX_DOS) $(OBJS) $(OPT) $(LTO) $(LDFLAGS) -o $@ $(SDL3_LIB) -lm
 endif
 
@@ -358,20 +383,20 @@ pull-djgpp:
 	docker pull $(DJGPP_IMAGE)
 
 # Everything that needs the compiler happens in the container.
-$(BUILD)/warpnes-go32.exe $(COFF_TARGET): FORCE | pull-djgpp
-	$(RUN) "make DOCKER=0 CROSS= CC_DOS=gcc CXX_DOS=g++ AR_DOS=ar EXE2COFF=exe2coff $(COFF_TARGET)"
+$(BUILD)/$(NAME)-go32.exe $(COFF_TARGET): FORCE | pull-djgpp
+	$(RUN) "make DOCKER=0 SNES=$(SNES) CROSS= CC_DOS=gcc CXX_DOS=g++ AR_DOS=ar EXE2COFF=exe2coff $(COFF_TARGET)"
 
 FORCE:
 .PHONY: pull-djgpp FORCE
 else
-$(COFF_TARGET): $(BUILD)/warpnes-go32.exe
-	cp $< $(BUILD)/warpnes.exe
-	cd $(BUILD) && $(EXE2COFF) warpnes.exe && mv warpnes warpnes.coff && rm warpnes.exe
+$(COFF_TARGET): $(BUILD)/$(NAME)-go32.exe
+	cp $< $(BUILD)/$(NAME).exe
+	cd $(BUILD) && $(EXE2COFF) $(NAME).exe && mv $(NAME) $(NAME).coff && rm $(NAME).exe
 endif
 
 # Needs CWSDPMI.EXE (or another DPMI host) at run time.
-msdos_original: $(BUILD)/warpnes-go32.exe
-	cp $(BUILD)/warpnes-go32.exe $(DOS_TARGET)
+msdos_original: $(BUILD)/$(NAME)-go32.exe
+	cp $(BUILD)/$(NAME)-go32.exe $(DOS_TARGET)
 	cp cwsdpmi/bin/CWSDPMI.EXE .
 
 # CWSDPMI's stub in front: one file that runs on plain DOS.
@@ -381,6 +406,10 @@ msdos_embedded: $(COFF_TARGET)
 	@echo "Created $(DOS_TARGET) with embedded DPMI extender"
 
 msdos: msdos_embedded
+
+# WarpSNES for MS-DOS: warpsnes.exe
+snes:
+	$(MAKE) SNES=1 msdos_embedded
 
 # ---------------------------------------------------------------- packaging
 # The folder to copy to a DOS machine (add your .NES files).
@@ -399,6 +428,6 @@ run: msdos_embedded
 
 # Saves and settings are left alone.
 clean:
-	rm -rf $(BUILD) $(DOS_TARGET) CWSDPMI.EXE
+	rm -rf $(BUILD) warpnes.exe warpsnes.exe CWSDPMI.EXE
 
-.PHONY: all sdl3 msdos msdos_original msdos_embedded dist run clean
+.PHONY: all sdl3 msdos snes msdos_original msdos_embedded dist run clean

@@ -737,8 +737,13 @@ private:
     bool isGame(const std::string& name) const
     {
         std::string l = lower(name);
-        const char* ext = cheatMode ? ".xml" : ".nes";
-        return l.size() > 4 && l.compare(l.size() - 4, 4, ext) == 0;
+        auto endsWith = [&](const char* ext) { return l.size() > 4 && l.compare(l.size() - 4, 4, ext) == 0; };
+        if (cheatMode) return endsWith(".xml");
+#ifdef WARPSNES
+        return endsWith(".sfc") || endsWith(".smc") || endsWith(".swc") || endsWith(".fig");
+#else
+        return endsWith(".nes");
+#endif
     }
 
     bool readDir(const std::string& p)

@@ -9,7 +9,20 @@
  * Application title (the window's); the Makefile's TITLE=... sets another.
  */
 #ifndef APP_TITLE
+#ifdef WARPSNES
+#define APP_TITLE "WarpSNES"
+#else
 #define APP_TITLE "WarpNES"
+#endif
+#endif
+
+/**
+ * Settings file (in the user data folder); the SNES build keeps its own.
+ */
+#ifdef WARPSNES
+#define SETTINGS_FILE "warpsnes.ini"
+#else
+#define SETTINGS_FILE "warpnes.ini"
 #endif
 
 /**

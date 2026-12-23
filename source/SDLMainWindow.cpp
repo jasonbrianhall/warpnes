@@ -24,14 +24,13 @@
 #endif
 #include "UserData.hpp"
 
-#include "Emulation/WarpNES.hpp"
+#include "Core.hpp"   // WarpNES, or WarpSNES in the SNES build
 #include "Emulation/ControllerSDL.hpp"
 #include "Configuration.hpp"
 #include "Volume.hpp"
 #include "Constants.hpp"
 #include "SDLCacheScaling.hpp"
 #include "SDLGui.hpp"
-#include "Emulation/GameGenie.hpp"
 #include "SDLInput.hpp"
 #include "Rewind.hpp"
 #ifndef __DJGPP__
@@ -42,7 +41,7 @@
 // apart from CONFIG_FILE_NAME, whose key codes belong to the Allegro build.
 // In the user's config folder (MS-DOS: the folder it was started from),
 // like CONFIG_FILE_NAME; see UserData.hpp.
-static std::string settingsFile = "warpnes.ini";
+static std::string settingsFile = SETTINGS_FILE;
 #define SDL_SETTINGS_FILE settingsFile
 
 static SDLScalingCache* scalingCache = nullptr;
@@ -50,7 +49,7 @@ static SDL_Window* window;
 static SDL_Renderer* renderer;
 static SDL_Texture* texture;
 static SDL_Texture* scanlineTexture;
-static WarpNES* smbEngine = nullptr;     // the running game (null: none loaded)
+static EmuCore* smbEngine = nullptr;     // the running game (null: none loaded)
 static GameGenie* gameGenie = nullptr;   // its Game Genie codes
 static uint32_t renderBuffer[RENDER_WIDTH * RENDER_HEIGHT];
 static uint16_t renderBuffer16[RENDER_WIDTH * RENDER_HEIGHT];
@@ -294,7 +293,7 @@ public:
     bool loadGame(const std::string& path) override
     {
         autoSave();   // the game being left, if any
-        WarpNES* engine = new WarpNES();
+        EmuCore* engine = new EmuCore();
         printf("Loading ROM: %s\n", path.c_str());
         if (!path.empty()) LOG("Load game: %s", path.c_str());
         if (!engine->loadROM(path)) {
@@ -307,7 +306,7 @@ public:
         // A fresh emulator per game: loading into the old one keeps some of
         // its state. The old one saves its battery RAM when deleted.
         SDL_LockAudio();
-        WarpNES* old = smbEngine;
+        EmuCore* old = smbEngine;
         smbEngine = engine;
         GameGenie* oldGG = gameGenie;
         gameGenie = new GameGenie(engine);
@@ -1188,8 +1187,8 @@ static void mainLoop()
                     else rewindWaitRelease = false;
                 }
                 // $4016 reads player 1 of controller 1, $4017 player 2 of controller 2
-                Controller& c1 = smbEngine->getController1();
-                Controller& c2 = smbEngine->getController2();
+                auto& c1 = smbEngine->getController1();
+                auto& c2 = smbEngine->getController2();
                 for (int b = 0; b < NES_BUTTONS; b++) {
                     c1.setButtonState(PLAYER_1, (ControllerButton)b, p1[b]);
                     c2.setButtonState(PLAYER_2, (ControllerButton)b, p2[b]);
@@ -1308,12 +1307,12 @@ int main(int argc, char** argv)
 #ifdef __DJGPP__
     // First, before anything is printed (setvbuf after output is undefined)
     setvbuf(stdout, NULL, _IONBF, 0); // WARPNES ROM.NES > LOG.TXT keeps everything, even after a crash
-    printf("WarpNES starting\n");
+    printf(APP_TITLE " starting\n");
     logStart();   // in the starting folder, before the browser moves
-    LOG("WarpNES starting%s%s", noGame ? "" : ": ", game.c_str());
+    LOG(APP_TITLE " starting%s%s", noGame ? "" : ": ", game.c_str());
 #endif
     userDataDir();   // MS-DOS: remember the starting folder before the browser moves
-    settingsFile = userDataPath("warpnes.ini");
+    settingsFile = userDataPath(SETTINGS_FILE);
 #ifdef __DJGPP__
     // Long file names when DOS has them (Windows 9x, DOSLFN; SET LFN=N turns
     // them off); show short names as they are rather than lowercased

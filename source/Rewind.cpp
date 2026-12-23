@@ -2,7 +2,7 @@
  * Rewind history. See Rewind.hpp.
  */
 #include "Rewind.hpp"
-#include "Emulation/WarpNES.hpp"
+#include "Core.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -28,7 +28,7 @@ void RewindHistory::clear()
     lastSnapFrame = 0;
 }
 
-void RewindHistory::frameDone(WarpNES& engine, const uint16_t* picture)
+void RewindHistory::frameDone(EmuCore& engine, const uint16_t* picture)
 {
     frame++;
     // The first one a second in (past the blank screen at power on), then
@@ -61,7 +61,7 @@ int RewindHistory::ageSeconds(size_t i) const
     return (int)((frame - snaps[i].frame + 30) / 60);
 }
 
-bool RewindHistory::rewindTo(WarpNES& engine, size_t i)
+bool RewindHistory::rewindTo(EmuCore& engine, size_t i)
 {
     if (i >= snaps.size()) return false;
     if (!engine.loadStateFromBuffer(snaps[i].state)) return false;
