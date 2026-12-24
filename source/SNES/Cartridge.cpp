@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <sys/stat.h>
 
 // Where offset lands in a ROM that isn't a power of two in size: the part
 // past the largest power of two repeats (e.g. 3 MB = 2 MB + 1 MB mirrored).
@@ -45,9 +46,19 @@ int SNESCartridge::scoreHeader(uint32_t at) const
 bool SNESCartridge::load(const std::string& filename)
 {
     unload();
-    std::ifstream f(filename, std::ios::binary);
-    if (!f) return false;
-    rom.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    // Only a regular file: on MS-DOS (DJGPP) an empty name or a folder
+    // opens, and reading it then throws from inside the stream
+    struct stat st;
+    if (filename.empty() || stat(filename.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    try {
+        std::ifstream f(filename, std::ios::binary);
+        if (!f) return false;
+        rom.resize((size_t)st.st_size);
+        if (!rom.empty() && !f.read((char*)rom.data(), (std::streamsize)rom.size())) { rom.clear(); return false; }
+    } catch (const std::exception&) {
+        rom.clear();
+        return false;
+    }
     if (rom.size() % 1024 == 512) rom.erase(rom.begin(), rom.begin() + 512);   // copier header
     if (rom.size() < 0x8000) { rom.clear(); return false; }
 

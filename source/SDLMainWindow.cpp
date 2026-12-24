@@ -328,7 +328,14 @@ public:
         EmuCore* engine = new EmuCore();
         printf("Loading ROM: %s\n", path.c_str());
         if (!path.empty()) LOG("Load game: %s", path.c_str());
-        if (!engine->loadROM(path)) {
+        bool loaded = false;
+        try {
+            loaded = engine->loadROM(path);
+        } catch (const std::exception& e) {
+            printf("Error reading %s: %s\n", path.c_str(), e.what());
+            LOG("Error reading %s: %s", path.c_str(), e.what());
+        }
+        if (!loaded) {
             printf("Failed to load ROM file: %s\n", path.c_str());
             if (!path.empty()) LOG("Couldn't load game: %s", path.c_str());
             delete engine;
