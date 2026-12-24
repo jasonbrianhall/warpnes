@@ -20,6 +20,7 @@
 #include <climits>
 #include <ctime>
 #include <unistd.h>   // getcwd
+#include <dpmi.h>     // _go32_dpmi_remaining_physical_memory
 #include "DOSVideo.hpp"
 #endif
 #include "UserData.hpp"
@@ -59,9 +60,14 @@ static SimpleINI settings;
 static InputConfig input;
 
 // Rewind: a snapshot every second ([rewind] interval_seconds), going back
-// 5 minutes ([rewind] seconds; MS-DOS: 1 minute, for memory). About 50 KB
-// a snapshot, so 5 minutes is about 15 MB.
+// 5 minutes ([rewind] seconds). About 50 KB a NES snapshot, so 5 minutes is
+// about 15 MB; a SNES one is about 260 KB. MS-DOS: as many as the free
+// memory holds, measured when a game loads, with some left over for
+// everything else ([rewind] max_kb sets a size instead).
 static RewindHistory rewindHistory;
+static int rewindEvery = 60, rewindCount = 300;   // frames between, how many
+static size_t rewindMaxKB = 0;                      // [rewind] max_kb, 0: automatic
+static void setRewindMemory(size_t heldBefore = 0);
 static std::vector<uint16_t> rewindNowThumb;   // the screen when the rewind menu opened
 static bool rewindWaitRelease = false;         // after the menu: buttons ignored until let go
 static bool rewindMenuPressed = false, rewindQuickPressed = false;   // seen as events (quick taps)
@@ -322,7 +328,14 @@ public:
         EmuCore* engine = new EmuCore();
         printf("Loading ROM: %s\n", path.c_str());
         if (!path.empty()) LOG("Load game: %s", path.c_str());
-        if (!engine->loadROM(path)) {
+        bool loaded = false;
+        try {
+            loaded = engine->loadROM(path);
+        } catch (const std::exception& e) {
+            printf("Error reading %s: %s\n", path.c_str(), e.what());
+            LOG("Error reading %s: %s", path.c_str(), e.what());
+        }
+        if (!loaded) {
             printf("Failed to load ROM file: %s\n", path.c_str());
             if (!path.empty()) LOG("Couldn't load game: %s", path.c_str());
             delete engine;
@@ -346,7 +359,9 @@ public:
         zapperLightGunGame = isLightGunGame(path);
         engine->enableZapper(zapperWanted());
         memset(renderBuffer16, 0, sizeof(renderBuffer16));
+        size_t rewindHeld = rewindHistory.memoryUsed();
         rewindHistory.clear();   // its snapshots belong to the old game
+        setRewindMemory(rewindHeld);
         autoLoad();
         LOG("Game loaded");
 #ifndef __DJGPP__
@@ -685,6 +700,25 @@ void FrontendHost::quickRewind()
 #define STARTUP_STEP(name) ((void)0)
 #endif
 
+// How much memory rewind may use. MS-DOS: what is free when the game
+// loads (the game itself already in memory), less a reserve for the
+// rest of the program; more memory, a longer rewind. The memory the last
+// game's snapshots had stays with the program, so it counts as free.
+// Elsewhere there is plenty: only [rewind] max_kb, if set, limits it.
+static void setRewindMemory(size_t heldBefore)
+{
+    size_t budget = rewindMaxKB * 1024;
+#ifdef __DJGPP__
+    if (!budget) {
+        const size_t RESERVE = 4u << 20;   // 4 MB for SDL, the menus, saving states
+        size_t freeBytes = (size_t)_go32_dpmi_remaining_physical_memory() + heldBefore;
+        budget = freeBytes > RESERVE ? freeBytes - RESERVE : 1;   // 1: at most one snapshot
+        LOG("Rewind: %u KB free, %u KB for snapshots", (unsigned)(freeBytes / 1024), (unsigned)(budget / 1024));
+    }
+#endif
+    rewindHistory.setLimits(rewindEvery, rewindCount, budget);
+}
+
 static bool initialize()
 {
     // Load the configuration
@@ -693,13 +727,12 @@ static bool initialize()
     input.load(settings);
     {
         int every = std::max(1, std::min(60, settings.getInt("rewind", "interval_seconds", 1)));
-#ifdef __DJGPP__
-        int span = settings.getInt("rewind", "seconds", 60);
-#else
         int span = settings.getInt("rewind", "seconds", 300);
-#endif
         span = std::max(every, std::min(3600, span));
-        rewindHistory.setLimits(every * 60, span / every);
+        rewindEvery = every * 60;
+        rewindCount = span / every;
+        rewindMaxKB = (size_t)std::max(0, settings.getInt("rewind", "max_kb", 0));
+        rewindHistory.setLimits(rewindEvery, rewindCount, rewindMaxKB * 1024);
     }
     zapperSetting = settings.getInt("input", "zapper", 0);
     if (zapperSetting < 0 || zapperSetting > 2) zapperSetting = 0;
@@ -804,9 +837,11 @@ static bool initialize()
         if (!opened && SDL_OpenAudio(&desiredSpec, NULL) < 0)
         {
             std::cout << "SDL_OpenAudio() failed, no sound: " << SDL_GetError() << std::endl;
+            LOG("No sound: %s", SDL_GetError());
         }
         else
         {
+            LOG("Sound: %d Hz, %s", desiredSpec.freq, audioS16 ? "16-bit stereo" : "8-bit mono");
             audioRate = desiredSpec.freq;
             setCoreAudioFormat(smbEngine);
             // Start playing audio
@@ -819,6 +854,7 @@ static bool initialize()
     scalingCache->initialize();
 #endif
 
+    STARTUP_STEP("joysticks");
     input.openJoysticks();
     return true;
 }
@@ -1428,28 +1464,47 @@ int main(int argc, char** argv)
     _crt0_startup_flags |= _CRT0_FLAG_PRESERVE_FILENAME_CASE;
 #endif
 
-    if (!initialize())
-    {
-        std::cout << "Failed to initialize. Please check previous error messages for more information. The program will now exit.\n";
-        return -1;
-    }
+    bool started = false;
+    try {
+        if (!initialize())
+        {
+            std::cout << "Failed to initialize. Please check previous error messages for more information. The program will now exit.\n";
+            return -1;
+        }
+        started = true;
 
-    // A game on the command line. Without one, start exactly as if one had
-    // been given that can't be loaded: the same steps, the game browser and a
-    // message box over it (on MS-DOS, starting with no argument could hang
-    // on some machines, while a bad argument never did)
-    if (!host.loadGame(game))
-    {
-        gui.openGameBrowser();
-        if (noGame)
-            gui.showMessage("Load Game", "Choose a game to play.");
-        else
-            gui.showMessage("Error", "Couldn't load " + game);
-    }
+        // A game on the command line. Without one, start exactly as if one had
+        // been given that can't be loaded: the same steps, the game browser and a
+        // message box over it (on MS-DOS, starting with no argument could hang
+        // on some machines, while a bad argument never did)
+        STARTUP_STEP("first game");
+        if (!host.loadGame(game))
+        {
+            STARTUP_STEP("game browser");
+            gui.openGameBrowser();
+            if (noGame)
+                gui.showMessage("Load Game", "Choose a game to play.");
+            else
+                gui.showMessage("Error", "Couldn't load " + game);
+        }
 
-    STARTUP_STEP("main loop");
-    mainLoop();
-    autoSave();
+        STARTUP_STEP("main loop");
+        mainLoop();
+        autoSave();
+    } catch (const std::exception& e) {
+        // An error nothing else caught: say what it was (and, on MS-DOS, in
+        // the log) and close SDL properly, instead of an abort that leaves
+        // the Sound Blaster's interrupt pointing into a dead program
+        printf("Error: %s\n", e.what());
+        LOG("Error: %s", e.what());
+        if (started) shutdown();
+        return 1;
+    } catch (...) {
+        printf("Error: unknown exception\n");
+        LOG("Error: unknown exception");
+        if (started) shutdown();
+        return 1;
+    }
 
     shutdown();
 
