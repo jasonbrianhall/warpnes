@@ -1743,7 +1743,7 @@ private:
 // ---------------------------------------------------------------- menus
 enum MenuId {
     M_LOAD = 1, M_EXIT,
-    M_RESET, M_PAUSE, M_AUTORESUME, M_FFSPEED, M_SAVEPICK, M_LOADPICK,
+    M_RESET, M_PAUSE, M_AUTORESUME, M_BGPAUSE, M_FFSPEED, M_SAVEPICK, M_LOADPICK,
     M_VIDEO, M_SCALE, M_SMOOTH, M_FILTER,
     M_INPUT1, M_INPUT2, M_ZAPPER,
     M_VOLUP, M_VOLDOWN, M_MUTE,
@@ -1760,6 +1760,9 @@ static const std::vector<Menu>& menus()
         { "File", { { "Load Game...", "Ctrl+O", M_LOAD }, { nullptr, nullptr, 0 }, { "Exit", "", M_EXIT } } },
         { "Game", { { "Reset", "Ctrl+R", M_RESET },
                     { "Resume at Start", "", M_AUTORESUME },
+#ifndef __DJGPP__
+                    { "Pause in Background", "", M_BGPAUSE },
+#endif
                     { "Fast Forward (Tab)", "", M_FFSPEED },
                     { nullptr, nullptr, 0 },
                     { "Save State...", "F5-F8", M_SAVEPICK },
@@ -1806,6 +1809,7 @@ static const char* itemKeys(const MenuItem& it, GuiHost& host)
     }
     if (it.id == M_MUTE) return host.muted() ? "On" : "Off";
     if (it.id == M_AUTORESUME) return host.autoResume() ? "On" : "Off";
+    if (it.id == M_BGPAUSE) return host.pauseInBackground() ? "On" : "Off";
     if (it.id == M_FFSPEED) {
         static char ff[16];
         int v = host.fastForwardSpeed();
@@ -2038,6 +2042,11 @@ void Gui::runMenuItem(int menu, int item)
         case M_AUTORESUME:
             // the menu stays open to show it
             host.setAutoResume(!host.autoResume());
+            openMenu = menu;
+            hotItem = item;
+            break;
+        case M_BGPAUSE:
+            host.setPauseInBackground(!host.pauseInBackground());
             openMenu = menu;
             hotItem = item;
             break;

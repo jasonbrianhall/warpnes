@@ -63,10 +63,12 @@ Joystick support is available on the SDL builds. Turbo rates (30 / 15 / 10 / 7.5
 | Ctrl+P           | Pause                                               |
 | Ctrl+= / Ctrl+-  | Volume up / down                                    |
 | Ctrl+M           | Mute                                                |
-| F11              | Fullscreen (Linux)                                  |
+| F11              | Fullscreen (Linux, Windows; in the menus too)       |
 | Alt+X            | Quit                                                |
 
 Quitting normally saves progress so the game resumes next time. Turn this off with **Game → Resume at Start**, or use Ctrl+R to start over.
+
+On Linux and Windows the game pauses while its window is in the background (another window has the focus) and carries on when you come back. Turn this off with **Game → Pause in Background**.
 
 The mouse cursor hides during play and reappears when you move the mouse.
 
@@ -181,7 +183,7 @@ Settings are stored next to the executable (or under `%APPDATA%\WarpNES` for the
 - Input (keys, joystick buttons, turbo rates, Zapper)
 - Video (scale, filter, display mode on DOS)
 - Sound (volume, mute)
-- Game (fast-forward speed, resume behavior)
+- Game (fast-forward speed, resume behavior, pause in background)
 
 ## Releases
 

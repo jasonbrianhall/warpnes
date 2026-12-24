@@ -47,6 +47,9 @@ public:
     virtual void setFastForwardSpeed(int) {}
     virtual bool autoResume() { return false; }
     virtual void setAutoResume(bool) {}
+    // Pause the game while the window is in the background (desktop builds)
+    virtual bool pauseInBackground() { return false; }
+    virtual void setPauseInBackground(bool) {}
     virtual bool loadState(int slot) = 0;
     // Save/load state pickers: slot s (1-4) saved at (seconds since 1970,
     // 0 = empty) and its picture (128x120 RGB565, or null); read again when
@@ -131,6 +134,8 @@ public:
     // Something to draw over the picture this frame (menus, or just the
     // mouse cursor for a few seconds after the mouse moves)
     bool visible(uint32_t nowMs) const;
+    // Changing by itself, with no input (a notice sliding in or out)
+    bool animating(uint32_t nowMs) const { return toastShowing(nowMs); }
 
     // Returns true when the GUI used the event
     bool handle(const GuiEvent& e, uint32_t nowMs);
