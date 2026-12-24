@@ -210,11 +210,11 @@ Settings are stored next to the executable (or under `%APPDATA%\WarpNES` for the
 
 ## Releases
 
-Every push to `main` builds and publishes a GitHub release (date-based tags such as `2026.12.18a`) containing:
+Every push to `main` builds and publishes a GitHub release (date-based tags such as `2026.12.18a`) containing the following. Each one has both WarpNES and WarpSNES:
 
-- **WarpNES-Windows-x64.msi** – installer (Start Menu + optional desktop shortcut)
-- **WarpNES-Windows-x64-Portable.zip** – portable exe
-- **WarpNES-DOS.zip** – MS-DOS / FreeDOS build (`WARPNES.EXE` with CWSDPMI embedded)
+- **WarpNES-Windows-x64.msi** – installer (Start Menu + optional desktop shortcuts for both)
+- **WarpNES-Windows-x64-Portable.zip** – portable `WarpNES.exe` and `WarpSNES.exe`
+- **WarpNES-DOS.zip** – MS-DOS / FreeDOS build (`WARPNES.EXE` and `WARPSNES.EXE` with CWSDPMI embedded)
 
 Silent MSI install:
 

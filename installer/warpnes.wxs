@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  WiX 3 installer for the Windows (MSVC) build. Built by .github/workflows/build.yml:
-    candle -arch x64 -dVersion=26.11.2600 -dSourceDir=<folder with WarpNES.exe> -dResDir=res -dInstallerDir=installer warpnes.wxs
+  WiX 3 installer for the Windows (MSVC) build: WarpNES and WarpSNES (the SNES
+  emulator) in one install. Built by .github/workflows/build.yml:
+    candle -arch x64 -dVersion=26.11.2600 -dSourceDir=<folder with WarpNES.exe and WarpSNES.exe> -dResDir=res -dInstallerDir=installer warpnes.wxs
     light -ext WixUIExtension warpnes.wixobj -out WarpNES.msi
   Keep UpgradeCode the same forever: it is what lets a new MSI replace an old install.
 -->
@@ -26,7 +27,7 @@
     <Property Id="ARPPRODUCTICON" Value="WarpNESIcon" />
     <Property Id="ARPHELPLINK" Value="https://github.com/jasonbrianhall/warpnes" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/jasonbrianhall/warpnes" />
-    <Property Id="ARPCOMMENTS" Value="NES emulator" />
+    <Property Id="ARPCOMMENTS" Value="NES and SNES emulators (WarpNES, WarpSNES)" />
 
     <WixVariable Id="WixUILicenseRtf" Value="$(var.InstallerDir)\License.rtf" />
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
@@ -49,6 +50,11 @@
         <File Id="README_md" Name="README.md" Source="$(var.SourceDir)\README.md" />
         <File Id="LICENSE_md" Name="LICENSE.md" Source="$(var.SourceDir)\LICENSE.md" />
       </Component>
+      <!-- WarpSNES, the SNES emulator: settings and saves in the same folder
+           as WarpNES's, with its own warpsnes.ini -->
+      <Component Id="SnesExecutable" Guid="E06FE436-F339-4B24-BA43-39EFBEA837B1" Win64="yes">
+        <File Id="WarpSNES_exe" Name="WarpSNES.exe" Source="$(var.SourceDir)\WarpSNES.exe" KeyPath="yes" />
+      </Component>
     </DirectoryRef>
 
     <!-- Start Menu shortcut. Settings and saves go to %APPDATA%\WarpNES
@@ -64,6 +70,17 @@
                   IconIndex="0" />
         <RemoveFolder Id="ApplicationProgramsFolderRemove" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\WarpNES" Name="StartMenu"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="SnesStartMenuShortcut" Guid="9BA0D1FF-0A2D-4E39-8DBD-7D6D71C362E4" Win64="yes">
+        <Shortcut Id="StartMenuShortcutSnes"
+                  Name="WarpSNES"
+                  Description="WarpSNES - SNES emulator"
+                  Target="[INSTALLFOLDER]WarpSNES.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="WarpNESIcon"
+                  IconIndex="0" />
+        <RegistryValue Root="HKCU" Key="Software\WarpNES" Name="StartMenuSNES"
                        Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </DirectoryRef>
@@ -82,12 +99,27 @@
         <RegistryValue Root="HKCU" Key="Software\WarpNES" Name="Desktop"
                        Type="integer" Value="1" KeyPath="yes" />
       </Component>
+      <Component Id="SnesDesktopShortcut" Guid="7DD30CD1-EB6B-4531-B2A7-5B043FC12EC4" Win64="yes">
+        <Condition>DESKTOP_SHORTCUT=1</Condition>
+        <Shortcut Id="DesktopShortcutSnes"
+                  Name="WarpSNES"
+                  Description="WarpSNES - SNES emulator"
+                  Target="[INSTALLFOLDER]WarpSNES.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="WarpNESIcon"
+                  IconIndex="0" />
+        <RegistryValue Root="HKCU" Key="Software\WarpNES" Name="DesktopSNES"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
     </DirectoryRef>
 
     <Feature Id="MainFeature" Title="WarpNES" Level="1">
       <ComponentRef Id="MainExecutable" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="SnesExecutable" />
+      <ComponentRef Id="SnesStartMenuShortcut" />
+      <ComponentRef Id="SnesDesktopShortcut" />
     </Feature>
 
     <UIRef Id="WixUI_InstallDir" />

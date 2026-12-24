@@ -281,7 +281,11 @@ static void logStart()
     if (!logEnabled || !getcwd(logPath, PATH_MAX)) { logPath[0] = 0; return; }
     size_t n = strlen(logPath);
     if (n && logPath[n - 1] != '/' && logPath[n - 1] != '\\') strcat(logPath, "/");
+#ifdef WARPSNES
+    strcat(logPath, "WARPSNES.LOG");   // next to WarpNES's in the same folder
+#else
     strcat(logPath, "WARPNES.LOG");
+#endif
     FILE* f = fopen(logPath, "w");   // a new log each run
     if (f) fclose(f); else logPath[0] = 0;
 }
