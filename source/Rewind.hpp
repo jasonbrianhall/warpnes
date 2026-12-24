@@ -39,10 +39,14 @@ public:
     };
 
     // intervalFrames: frames between snapshots; maxSnapshots: how many are
-    // kept (the oldest go first)
-    RewindHistory(int intervalFrames = 60, int maxSnapshots = 300);
+    // kept (the oldest go first); maxBytes: and no more memory than this for
+    // all of them (0: no limit). A SNES state is about 260 KB, five times a
+    // NES one, which matters on MS-DOS. If memory runs out anyway, the
+    // oldest snapshots are let go and fewer are kept: rewind never stops
+    // the game.
+    RewindHistory(int intervalFrames = 60, int maxSnapshots = 300, size_t maxBytes = 0);
 
-    void setLimits(int intervalFrames, int maxSnapshots);
+    void setLimits(int intervalFrames, int maxSnapshots, size_t maxBytes = 0);
     int intervalFrames() const { return interval; }
     int maxSnapshots() const { return capacity; }
 
@@ -84,6 +88,12 @@ public:
 private:
     std::deque<Snapshot> snaps;
     int interval, capacity;
+    size_t maxBytes = 0, bytes = 0;   // bytes: what the snapshots take now
+    static size_t sizeOf(const Snapshot& s)
+    {
+        return s.state.capacity() + s.thumb.capacity() * sizeof(uint16_t) + sizeof(Snapshot);
+    }
+    void dropOldest();
     uint64_t frame = 0;
     uint64_t lastSnapFrame = 0;
 };

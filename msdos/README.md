@@ -24,7 +24,10 @@ Requirements:
 
   * 486DX or better; realistically a fast Pentium (the emulator is not light).
     In DOSBox, `cycles=max`.
-  * 16 MB of RAM or more.
+  * 16 MB of RAM or more. WarpSNES keeps its rewind history under 4 MB
+    (a snapshot every 5 seconds, a minute back); more RAM, such as
+    `memsize=32` in DOSBox, leaves room to raise it with [rewind] in
+    WARPSNES.INI.
   * VGA. A VESA BIOS (or UniVBE) gives hicolor modes; without one the
     emulator runs in VGA mode 13h, 256 colours.
   * Optional: Sound Blaster (1.x/2.0, Pro, 16) or compatible, with the BLASTER

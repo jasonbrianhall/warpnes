@@ -6,24 +6,35 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <new>
 
 static const int PICTURE_W = 256, PICTURE_H = 240;
 
-RewindHistory::RewindHistory(int intervalFrames, int maxSnapshots)
+RewindHistory::RewindHistory(int intervalFrames, int maxSnapshots, size_t maxBytes)
 {
-    setLimits(intervalFrames, maxSnapshots);
+    setLimits(intervalFrames, maxSnapshots, maxBytes);
 }
 
-void RewindHistory::setLimits(int intervalFrames, int maxSnapshots)
+void RewindHistory::setLimits(int intervalFrames, int maxSnapshots, size_t maxBytes_)
 {
     interval = std::max(1, intervalFrames);
     capacity = std::max(1, maxSnapshots);
-    while ((int)snaps.size() > capacity) snaps.pop_front();
+    maxBytes = maxBytes_;
+    while ((int)snaps.size() > capacity) dropOldest();
+    while (maxBytes && bytes > maxBytes && snaps.size() > 1) dropOldest();
+}
+
+void RewindHistory::dropOldest()
+{
+    if (snaps.empty()) return;
+    bytes -= std::min(bytes, sizeOf(snaps.front()));
+    snaps.pop_front();
 }
 
 void RewindHistory::clear()
 {
     snaps.clear();
+    bytes = 0;
     frame = 0;
     lastSnapFrame = 0;
 }
@@ -37,21 +48,34 @@ void RewindHistory::frameDone(EmuCore& engine, const uint16_t* picture)
                              : frame - lastSnapFrame >= (uint64_t)interval;
     if (!due) return;
 
-    Snapshot s;
-    if (!engine.saveStateToBuffer(s.state)) return;
-    makeThumb(picture, s.thumb);
-    s.frame = frame;
     lastSnapFrame = frame;
-    if ((int)snaps.size() >= capacity) {
-        // reuse the oldest one's memory
-        Snapshot old = std::move(snaps.front());
-        snaps.pop_front();
-        old.state.swap(s.state);
-        old.thumb.swap(s.thumb);
-        old.frame = s.frame;
-        snaps.push_back(std::move(old));
-    } else {
-        snaps.push_back(std::move(s));
+    try {
+        Snapshot s;
+        if (!engine.saveStateToBuffer(s.state)) return;
+        makeThumb(picture, s.thumb);
+        s.frame = frame;
+        if ((int)snaps.size() >= capacity) {
+            // reuse the oldest one's memory
+            bytes -= std::min(bytes, sizeOf(snaps.front()));
+            Snapshot old = std::move(snaps.front());
+            snaps.pop_front();
+            old.state.swap(s.state);
+            old.thumb.swap(s.thumb);
+            old.frame = s.frame;
+            bytes += sizeOf(old);
+            snaps.push_back(std::move(old));
+        } else {
+            bytes += sizeOf(s);
+            snaps.push_back(std::move(s));
+        }
+        while (maxBytes && bytes > maxBytes && snaps.size() > 1) dropOldest();
+    } catch (const std::bad_alloc&) {
+        // Out of memory (MS-DOS, a small DOSBox): keep fewer from now on,
+        // freeing a quarter of them, and carry on without this one
+        size_t keep = snaps.size() * 3 / 4;
+        while (snaps.size() > keep) dropOldest();
+        capacity = std::max(1, (int)keep);
+        std::fprintf(stderr, "Rewind: out of memory, keeping %d snapshots\n", capacity);
     }
 }
 
@@ -64,11 +88,18 @@ int RewindHistory::ageSeconds(size_t i) const
 bool RewindHistory::rewindTo(EmuCore& engine, size_t i)
 {
     if (i >= snaps.size()) return false;
-    if (!engine.loadStateFromBuffer(snaps[i].state)) return false;
+    try {
+        if (!engine.loadStateFromBuffer(snaps[i].state)) return false;
+    } catch (const std::bad_alloc&) {
+        return false;
+    }
     // Back to the time of that snapshot; later ones are another timeline
     frame = snaps[i].frame;
     lastSnapFrame = frame;
-    snaps.erase(snaps.begin() + i + 1, snaps.end());
+    while (snaps.size() > i + 1) {
+        bytes -= std::min(bytes, sizeOf(snaps.back()));
+        snaps.pop_back();
+    }
     return true;
 }
 

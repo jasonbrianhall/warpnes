@@ -60,7 +60,8 @@ static InputConfig input;
 
 // Rewind: a snapshot every second ([rewind] interval_seconds), going back
 // 5 minutes ([rewind] seconds; MS-DOS: 1 minute, for memory). About 50 KB
-// a snapshot, so 5 minutes is about 15 MB.
+// a NES snapshot, so 5 minutes is about 15 MB; a SNES one is about 260 KB
+// (MS-DOS WarpSNES: one every 5 seconds, at most 4 MB, [rewind] max_kb).
 static RewindHistory rewindHistory;
 static std::vector<uint16_t> rewindNowThumb;   // the screen when the rewind menu opened
 static bool rewindWaitRelease = false;         // after the menu: buttons ignored until let go
@@ -692,14 +693,20 @@ static bool initialize()
     settings.loadFromFile(SDL_SETTINGS_FILE);
     input.load(settings);
     {
-        int every = std::max(1, std::min(60, settings.getInt("rewind", "interval_seconds", 1)));
-#ifdef __DJGPP__
-        int span = settings.getInt("rewind", "seconds", 60);
+#if defined(__DJGPP__) && defined(WARPSNES)
+        // MS-DOS WarpSNES: a SNES state is about 260 KB, so a snapshot every
+        // 5 seconds, a minute back, about 4 MB ([rewind] max_kb)
+        const int defEvery = 5, defSpan = 60, defKB = 4096;
+#elif defined(__DJGPP__)
+        const int defEvery = 1, defSpan = 60, defKB = 0;
 #else
-        int span = settings.getInt("rewind", "seconds", 300);
+        const int defEvery = 1, defSpan = 300, defKB = 0;
 #endif
+        int every = std::max(1, std::min(60, settings.getInt("rewind", "interval_seconds", defEvery)));
+        int span = settings.getInt("rewind", "seconds", defSpan);
         span = std::max(every, std::min(3600, span));
-        rewindHistory.setLimits(every * 60, span / every);
+        int kb = std::max(0, settings.getInt("rewind", "max_kb", defKB));
+        rewindHistory.setLimits(every * 60, span / every, (size_t)kb * 1024);
     }
     zapperSetting = settings.getInt("input", "zapper", 0);
     if (zapperSetting < 0 || zapperSetting > 2) zapperSetting = 0;
