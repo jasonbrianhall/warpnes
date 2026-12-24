@@ -41,6 +41,8 @@ public:
     void render16(uint16_t* buffer);     // SCREEN_W x SCREEN_H, RGB565
 
     void audioCallback(uint8_t* stream, int length);
+    // What the front end opened: rate, and 16-bit stereo or 8-bit mono
+    void setAudioFormat(int rate, bool s16Stereo) { apu.setOutput(rate, s16Stereo); }
 
     SNESPad& getController1() { return pad1; }
     SNESPad& getController2() { return pad2; }

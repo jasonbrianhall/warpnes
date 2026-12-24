@@ -17,13 +17,24 @@ mode, interrupts, block moves, and the chip's own cycle-by-cycle bus
 activity. It passes all 5,080,400 SingleStepTests 65816 tests, registers,
 memory and bus cycles (tools/cpu65816test).
 
+Sound (APU): the SPC700 (SPC700.cpp, every opcode with its bus cycles; passes
+all 256,000 SingleStepTests spc700 tests, tools/spc700test), its bus with the
+IPL boot ROM, the three timers and the four ports to the main CPU
+(SPCBus.cpp), and the S-DSP (DSP.cpp): BRR decoding, gaussian interpolation,
+pitch modulation, noise, ADSR and GAIN envelopes, key on/off, and echo with
+its FIR filter. The SPC700 catches up with the main CPU when the CPU touches
+a port and at the end of each frame. The DSP runs a sample at a time (32 kHz)
+and the APU resamples it to the device's rate: 16-bit stereo in the SDL
+front end, or 8-bit mono where the device won't open that.
+tools/apu-test uploads a program through the IPL ROM and checks the timers
+and the pitch of the sound it plays.
+
 Next, in order:
 
 1. PPU: BG modes 0 and 1 and sprites (most games), drawn a line at a time;
    then modes 2-7, windows, colour math, hi-res.
 2. HDMA (per-line DMA; many games' effects).
-3. SPC700 + DSP: sound, resampled from 32 kHz.
-4. Input: X, Y, L, R in the Input menu.
+3. Input: X, Y, L, R in the Input menu.
 
-The CPU only uses SNESBus::read/write/idle, so a static recompiler
-(snes2cpp, like nes2cpp) can later run translated code on the same bus.
+The CPUs only use their bus's read/write/idle, so a static recompiler
+(snes2cpp, like nes2cpp) can later run translated code on the same buses.

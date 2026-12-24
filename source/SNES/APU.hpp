@@ -2,42 +2,74 @@
 #define SNES_APU_HPP
 
 /*
- * The sound side: the SPC700 CPU with its 64 KB of audio RAM, and the
- * S-DSP (8 BRR sample voices, ADSR, echo), talking to the main CPU through
- * four ports ($2140-$2143).
+ * The sound side: the SPC700 CPU with its 64 KB of audio RAM and timers
+ * (SPCBus), and the S-DSP, talking to the main CPU through four ports
+ * ($2140-$2143).
  *
- * Skeleton: no SPC700 yet. The ports fake the boot ROM's "ready" signature
- * ($AA, $BB) and then echo what the CPU writes, which gets most games past
- * their sound upload loops without sound. Output is silence.
- * Next: SPC700 interpreter + IPL ROM, then the DSP at 32 kHz, resampled to
- * the output rate.
+ * The SPC700 runs behind the main CPU and catches up whenever the main CPU
+ * touches a port, and at the end of each frame. The DSP's 32 kHz stereo is
+ * then resampled to the rate the front end opened and kept in a ring for
+ * the audio callback (which, like WarpNES's, drops the oldest sound when
+ * fast-forwarding).
  */
 
 #include <cstdint>
+#ifndef __DJGPP__
+#include <mutex>
+#endif
+#include "SPCBus.hpp"
+#include "SPC700.hpp"
 #include "StateIO.hpp"
 
 class SNESAPU
 {
 public:
-    void reset();
-    uint8_t cpuRead(int port);              // $2140-$2143 (port 0-3)
-    void cpuWrite(int port, uint8_t value);
+    SNESAPU() : smp(spc) {}
+
+    void reset(bool pal);
+
+    // $2140-$2143, at the main CPU's master clock
+    uint8_t cpuRead(int port, uint64_t masterClock) { runTo(masterClock); return spc.cpuRead(port); }
+    void cpuWrite(int port, uint8_t v, uint64_t masterClock) { runTo(masterClock); spc.cpuWrite(port, v); }
 
     // Catch up to the main CPU (master clocks since power on)
-    void runTo(uint64_t masterClock) { clock = masterClock; }
+    void runTo(uint64_t masterClock);
+    // At the end of a frame: catch up and hand the new sound to the ring
+    void endFrame(uint64_t masterClock);
 
-    // Signed 8-bit mono, as the SDL front end opens the device
+    // The format the front end opened: 16-bit stereo, or 8-bit mono
+    void setOutput(int rate, bool s16Stereo);
+    // Fill the audio callback's buffer (bytes) from the ring
     void mix(uint8_t* stream, int length);
 
     void serialize(StateIO& s);
 
-    uint8_t aram[0x10000];
+    const SPC700& cpu() const { return smp; }
+    SPCBus& bus() { return spc; }
 
 private:
-    uint8_t toSPC[4];      // written by the CPU
-    uint8_t fromSPC[4];    // written by the SPC700
-    bool booted;           // the CPU has written a port
-    uint64_t clock;
+    SPCBus spc;
+    SPC700 smp;
+
+    // Clock conversion: master clocks to SPC700 cycles
+    uint32_t masterHz = 21477272;
+    uint64_t lastMaster = 0, frac = 0, target = 0;
+
+    // Resampler (32040 Hz to the output rate), linear
+    int outRate = 48000;
+    bool s16 = true;
+    uint32_t step = 0, phase = 0;    // 16.16, in DSP samples
+    int16_t prevL = 0, prevR = 0;
+
+    // Output ring of stereo frames
+    enum { RING = 4096 };
+    int16_t ring[RING * 2];
+    int ringRead = 0, ringCount = 0;
+    int16_t lastL = 0, lastR = 0;
+#ifndef __DJGPP__
+    std::mutex ringMutex;
+#endif
+    void collect();
 };
 
 #endif

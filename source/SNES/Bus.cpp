@@ -69,7 +69,7 @@ void SNESBus::write(uint32_t addr, uint8_t v)
 uint8_t SNESBus::readB(uint8_t reg)
 {
     if (reg < 0x40) return ppu.read(0x2100 | reg, mdr);
-    if (reg < 0x80) return apu.cpuRead(reg & 3);
+    if (reg < 0x80) return apu.cpuRead(reg & 3, clock);
     if (reg == 0x80) { uint8_t v = wram[wramAddr]; wramAddr = (wramAddr + 1) & 0x1FFFF; return v; }
     return mdr;
 }
@@ -77,7 +77,7 @@ uint8_t SNESBus::readB(uint8_t reg)
 void SNESBus::writeB(uint8_t reg, uint8_t v)
 {
     if (reg < 0x40) ppu.write(0x2100 | reg, v);
-    else if (reg < 0x80) apu.cpuWrite(reg & 3, v);
+    else if (reg < 0x80) apu.cpuWrite(reg & 3, v, clock);
     else if (reg == 0x80) { wram[wramAddr] = v; wramAddr = (wramAddr + 1) & 0x1FFFF; }
     else if (reg == 0x81) wramAddr = (wramAddr & 0x1FF00) | v;
     else if (reg == 0x82) wramAddr = (wramAddr & 0x100FF) | (v << 8);

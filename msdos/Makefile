@@ -349,6 +349,9 @@ GAME_SRCS = \
   SNES/CPU65816.cpp \
   SNES/PPU.cpp \
   SNES/APU.cpp \
+  SNES/SPCBus.cpp \
+  SNES/SPC700.cpp \
+  SNES/DSP.cpp \
   Configuration.cpp \
   helper.cpp \
   Emulation/ControllerSDL.cpp \

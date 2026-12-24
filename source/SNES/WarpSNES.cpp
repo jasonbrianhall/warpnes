@@ -46,7 +46,7 @@ void WarpSNES::unloadROM()
 void WarpSNES::reset()
 {
     ppu.reset();
-    apu.reset();
+    apu.reset(cart.pal());
     bus.reset();
     cpu.reset();
     frames = 0;
@@ -71,7 +71,7 @@ void WarpSNES::update()
         if (line >= 1 && line <= visible && top + line - 1 < SCREEN_H)
             ppu.renderLine(line, &frame[(top + line - 1) * SCREEN_W]);
     }
-    apu.runTo(bus.clock);
+    apu.endFrame(bus.clock);
     frames++;
 }
 
@@ -109,7 +109,7 @@ void WarpSNES::saveSRAM()
 // ---------------------------------------------------------------- save states
 
 static const char STATE_MAGIC[4] = { 'W', 'S', 'N', 'S' };
-static const uint32_t STATE_VERSION = 1;
+static const uint32_t STATE_VERSION = 2;   // 2: the SPC700 and DSP
 
 bool WarpSNES::serialize(StateIO& s)
 {

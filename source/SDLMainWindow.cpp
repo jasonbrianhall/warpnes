@@ -82,6 +82,18 @@ static bool paused = false;
 static int volumePercent = 100;          // warpnes.ini [sound] volume, 0-100
 static bool soundMuted = false;          // [sound] mute
 static volatile int audioGain = 256;     // read by the audio callback (0-256)
+static bool audioS16 = false;            // the device took 16-bit stereo (SNES core)
+static int audioRate = 0;                // 0: no audio device
+
+// Tell a new emulator what the audio device opened as
+static void setCoreAudioFormat(EmuCore* engine)
+{
+#ifdef CORE_AUDIO_S16
+    if (engine && audioRate) engine->setAudioFormat(audioRate, audioS16);
+#else
+    (void)engine;
+#endif
+}
 // Keys pressed with Ctrl (shortcuts such as Ctrl+M): kept from the game until
 // they are let go, so a shortcut doesn't also press a button (M is Turbo A)
 static const int KEY_COUNT = 512;
@@ -147,11 +159,12 @@ static void audioCallback(void* userdata, uint8_t* buffer, int len)
     if (smbEngine != nullptr)
     {
         smbEngine->audioCallback(buffer, len);
-        applyVolumeS8(buffer, len, audioGain);
+        if (audioS16) applyVolumeS16(buffer, len, audioGain);
+        else applyVolumeS8(buffer, len, audioGain);
     }
     else
     {
-        memset(buffer, 0, len);   // AUDIO_S8 silence
+        memset(buffer, 0, len);   // AUDIO_S8 / AUDIO_S16 silence
     }
 }
 
@@ -302,6 +315,7 @@ public:
             delete engine;
             return false;
         }
+        setCoreAudioFormat(engine);
         engine->reset();
         // A fresh emulator per game: loading into the old one keeps some of
         // its state. The old one saves its battery RAM when deleted.
@@ -755,12 +769,25 @@ static bool initialize()
         // uses. With one, SDL2 may hand the callback the device's own
         // format instead (on Windows, WASAPI's 32-bit float stereo), and
         // the 8-bit samples written into it come out as silence.
-        if (SDL_OpenAudio(&desiredSpec, NULL) < 0)
+        bool opened = false;
+#ifdef CORE_AUDIO_S16
+        // The SNES core makes 16-bit stereo; 8-bit mono if that won't open
+        desiredSpec.format = AUDIO_S16SYS;
+        desiredSpec.channels = 2;
+        opened = audioS16 = SDL_OpenAudio(&desiredSpec, NULL) == 0;
+        if (!opened) {
+            desiredSpec.format = AUDIO_S8;
+            desiredSpec.channels = 1;
+        }
+#endif
+        if (!opened && SDL_OpenAudio(&desiredSpec, NULL) < 0)
         {
             std::cout << "SDL_OpenAudio() failed, no sound: " << SDL_GetError() << std::endl;
         }
         else
         {
+            audioRate = desiredSpec.freq;
+            setCoreAudioFormat(smbEngine);
             // Start playing audio
             SDL_PauseAudio(0);
         }
