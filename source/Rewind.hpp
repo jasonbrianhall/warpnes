@@ -48,6 +48,7 @@ public:
 
     void setLimits(int intervalFrames, int maxSnapshots, size_t maxBytes = 0);
     int intervalFrames() const { return interval; }
+    size_t memoryUsed() const { return bytes; }   // by the snapshots now
     int maxSnapshots() const { return capacity; }
 
     // New game: forget everything
