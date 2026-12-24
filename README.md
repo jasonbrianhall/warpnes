@@ -133,6 +133,29 @@ Two options:
    ./build_dos.sh  # requires Docker
    ```
 
+### WarpSNES (SNES emulator)
+
+WarpSNES is the SNES emulator built from this tree: the same SDL front end
+(menus, save states, rewind, fast-forward) with the SNES core in
+`source/SNES`. It builds alongside WarpNES and doesn't change the NES builds.
+
+| Platform | Command | Output |
+|----------|---------|--------|
+| Linux | `make linux-snes` (or `make snes`) | `build/linux-snes/warpsnes-sdl` |
+| Windows, MinGW cross-compile | `make windows-snes` | `build/windows-snes/warpsnes-sdl.exe` |
+| Windows, MSVC + vcpkg | `cmake -S . -B build-snes -A x64 -DWARPSNES=ON -DCMAKE_TOOLCHAIN_FILE=.../vcpkg.cmake`<br>`cmake --build build-snes --config Release` | `build-snes/Release/WarpSNES.exe` |
+| MS-DOS | `make dos-snes` (or `cd msdos && make snes`) | `msdos/warpsnes.exe` |
+| MS-DOS folder for a DOS machine | `make dos-snes-dist` | `msdos/build/dist/WARPSNES` |
+
+The dependencies are the same as for the SDL build of WarpNES (SDL2; DJGPP
+or Docker for MS-DOS). `make help` lists every target.
+
+```bash
+./build/linux-snes/warpsnes-sdl game.sfc
+# Windows: WarpSNES.exe game.sfc (MSVC) or warpsnes-sdl.exe game.sfc (MinGW)
+# DOS:     WARPSNES.EXE GAME.SFC
+```
+
 ## Usage
 
 ```bash

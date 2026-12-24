@@ -410,27 +410,32 @@ msdos_embedded: $(COFF_TARGET)
 
 msdos: msdos_embedded
 
-# WarpSNES for MS-DOS: warpsnes.exe
+# WarpSNES for MS-DOS: warpsnes.exe (and its dist folder: make snes-dist)
 snes:
 	$(MAKE) SNES=1 msdos_embedded
+snes-dist:
+	$(MAKE) SNES=1 dist
 
 # ---------------------------------------------------------------- packaging
-# The folder to copy to a DOS machine (add your .NES files).
+# The folder to copy to a DOS machine (add your .NES or .SFC files):
+# build/dist/WARPNES, or build/dist/WARPSNES with SNES=1
+DIST_NAME = $(shell echo $(NAME) | tr a-z A-Z)
 dist: msdos_embedded
-	rm -rf $(BUILD)/dist && mkdir -p $(BUILD)/dist/WARPNES
-	cp $(DOS_TARGET) $(BUILD)/dist/WARPNES/WARPNES.EXE
-	sed 's/$$/\r/' README.md > $(BUILD)/dist/WARPNES/README.TXT
-	sed 's/$$/\r/' ../LICENSE.md > $(BUILD)/dist/WARPNES/LICENSE.TXT
-	@echo "Created $(BUILD)/dist/WARPNES"
+	rm -rf $(BUILD)/dist/$(DIST_NAME) && mkdir -p $(BUILD)/dist/$(DIST_NAME)
+	cp $(DOS_TARGET) $(BUILD)/dist/$(DIST_NAME)/$(DIST_NAME).EXE
+	sed 's/$$/\r/' README.md > $(BUILD)/dist/$(DIST_NAME)/README.TXT
+	sed 's/$$/\r/' ../LICENSE.md > $(BUILD)/dist/$(DIST_NAME)/LICENSE.TXT
+	@echo "Created $(BUILD)/dist/$(DIST_NAME)"
 
-# DOSBox with this folder as C:  (make run ROM=SMB.NES, the ROM in this folder)
-ROM ?= GAME.NES
+# DOSBox with this folder as C:  (make run ROM=SMB.NES, the ROM in this
+# folder; WarpSNES: make run SNES=1 ROM=GAME.SFC)
+ROM ?= $(if $(filter 1,$(SNES)),GAME.SFC,GAME.NES)
 run: msdos_embedded
-	printf '[cpu]\ncore=dynamic\ncputype=pentium_slow\ncycles=max\n[dosbox]\nmachine=svga_s3\nmemsize=64\n[sblaster]\nsbtype=sb16\n[autoexec]\nmount c $(abspath .)\nc:\nSET BLASTER=A220 I7 D1 H5 T6\nWARPNES.EXE $(ROM)\n' > $(BUILD)/dosbox.conf
+	printf '[cpu]\ncore=dynamic\ncputype=pentium_slow\ncycles=max\n[dosbox]\nmachine=svga_s3\nmemsize=64\n[sblaster]\nsbtype=sb16\n[autoexec]\nmount c $(abspath .)\nc:\nSET BLASTER=A220 I7 D1 H5 T6\n$(DIST_NAME).EXE $(ROM)\n' > $(BUILD)/dosbox.conf
 	dosbox -conf $(BUILD)/dosbox.conf
 
 # Saves and settings are left alone.
 clean:
 	rm -rf $(BUILD) warpnes.exe warpsnes.exe CWSDPMI.EXE
 
-.PHONY: all sdl3 msdos snes msdos_original msdos_embedded dist run clean
+.PHONY: all sdl3 msdos snes snes-dist msdos_original msdos_embedded dist run clean

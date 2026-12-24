@@ -1,6 +1,12 @@
 # Makefile for warpnes with SDL, Allegro, and GTK4 Support for Linux and Windows
 # Supports triple builds: SDL (modern), Allegro (retro), and GTK4 (desktop) versions
 # Added NSF Player CLI support
+#
+# WarpSNES (the SNES emulator, same SDL front end):
+#   make linux-snes     -> build/linux-snes/warpsnes-sdl
+#   make windows-snes   -> build/windows-snes/warpsnes-sdl.exe (MinGW)
+#   make dos-snes       -> msdos/warpsnes.exe (DJGPP or Docker)
+# "make help" lists every target.
 # Last modification: $(shell date +%m/%d/%Y)
 
 # Compiler settings
@@ -631,8 +637,9 @@ OBJS_WIN_SNES = $(addprefix $(BUILD_DIR_WIN_SNES)/,$(patsubst %.cpp,%.win.snes.o
 CXXFLAGS_LINUX_SNES = $(CXXFLAGS_LINUX_SDL) -O2 -DWARPSNES
 CXXFLAGS_WIN_SNES = $(CXXFLAGS_WIN_SDL) -O2 -DWARPSNES
 
-.PHONY: linux-snes windows-snes
+.PHONY: linux-snes windows-snes snes
 linux-snes: $(BUILD_DIR_LINUX_SNES)/$(TARGET_LINUX_SNES)
+snes: linux-snes
 windows-snes: $(BUILD_DIR_WIN_SNES)/$(TARGET_WIN_SNES)
 	@if [ -f build/windows-sdl/collect_dlls.sh ]; then \
 		build/windows-sdl/collect_dlls.sh $< $(DLL_SOURCE_DIR) $(BUILD_DIR_WIN_SNES); fi
@@ -678,6 +685,18 @@ clean:
 	rm -f $(BUILD_DIR_LINUX_NSF_DEBUG)/$(TARGET_LINUX_NSF_DEBUG) 2>/dev/null || true
 	rm -f $(BUILD_DIR_WIN_NSF_DEBUG)/$(TARGET_WIN_NSF_DEBUG) 2>/dev/null || true
 	rm -f $(BUILD_DIR_LINUX_SNES)/$(TARGET_LINUX_SNES) $(BUILD_DIR_WIN_SNES)/$(TARGET_WIN_SNES) 2>/dev/null || true
+
+# MS-DOS SDL builds (msdos/Makefile: a DJGPP cross compiler on the PATH,
+# otherwise Docker): warpnes.exe and warpsnes.exe in msdos/
+.PHONY: dos dos-snes dos-dist dos-snes-dist
+dos:
+	$(MAKE) -C msdos
+dos-snes:
+	$(MAKE) -C msdos snes
+dos-dist:
+	$(MAKE) -C msdos dist
+dos-snes-dist:
+	$(MAKE) -C msdos snes-dist
 
 # Test builds (quick compilation test)
 .PHONY: test-builds
@@ -753,6 +772,18 @@ help:
 	@echo "  make windows-allegro-debug - Build Windows Allegro with debug symbols"
 	@echo "  make windows-gtk4-debug  - Build Windows GTK4 with debug symbols"
 	@echo "  make windows-nsf-debug   - Build Windows NSF Player with debug symbols"
+	@echo ""
+	@echo "WarpSNES (SNES emulator, SDL front end):"
+	@echo "  make linux-snes    - Build WarpSNES for Linux -> build/linux-snes/warpsnes-sdl"
+	@echo "  make snes          - Same as make linux-snes"
+	@echo "  make windows-snes  - Build WarpSNES for Windows (MinGW) -> build/windows-snes/warpsnes-sdl.exe"
+	@echo "  make dos-snes      - Build WarpSNES for MS-DOS -> msdos/warpsnes.exe"
+	@echo "  make dos-snes-dist - MS-DOS WarpSNES folder to copy to a DOS machine -> msdos/build/dist/WARPSNES"
+	@echo "  (Windows with MSVC: cmake -DWARPSNES=ON, see README.md)"
+	@echo ""
+	@echo "MS-DOS WarpNES (SDL):"
+	@echo "  make dos           - Build WarpNES for MS-DOS -> msdos/warpnes.exe"
+	@echo "  make dos-dist      - MS-DOS WarpNES folder -> msdos/build/dist/WARPNES"
 	@echo ""
 	@echo "  make check-deps    - Check for required dependencies"
 	@echo "  make install-deps  - Install dependencies (Ubuntu/Debian)"
