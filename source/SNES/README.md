@@ -29,12 +29,36 @@ front end, or 8-bit mono where the device won't open that.
 tools/apu-test uploads a program through the IPL ROM and checks the timers
 and the pitch of the sound it plays.
 
-Next, in order:
+Video (PPU.cpp), drawn a line at a time: BG modes 0-7 (2/4/8 bpp, 8x8 and
+16x16 tiles, 32/64-tile maps, scrolling, mosaic, offset-per-tile in modes
+2, 4 and 6, direct colour), mode 7 with its matrix, wrap/clip modes and
+EXTBG, sprites (all OBSEL sizes, 32 per line and 34 tiles per line with
+the $213E flags, priority rotation), both windows with their logic for
+each layer and for colour math, main and sub screens, colour math (add,
+subtract, half, sub screen or fixed colour, clip to black), brightness and
+forced blank. Hi-res (modes 5 and 6, pseudo hi-res) is drawn 512 wide and
+each pair of pixels averaged into the 256-wide picture. Not done:
+interlace (both fields draw the same lines), mid-line register changes
+(a line is drawn whole at H = 276, so a write halfway along a line counts
+for all of it).
 
-1. PPU: BG modes 0 and 1 and sprites (most games), drawn a line at a time;
-   then modes 2-7, windows, colour math, hi-res.
-2. HDMA (per-line DMA; many games' effects).
-3. Input: X, Y, L, R in the Input menu.
+Timing (WarpSNES::update, Bus.cpp): each line is 1364 master clocks; the
+H/V timer IRQ fires at HTIME/VTIME, DRAM refresh holds the CPU for 40
+clocks, then the line is drawn and HDMA runs (direct and indirect tables,
+all transfer modes). $4212 has the vblank, hblank and auto-read bits,
+$2137 and $4201 latch the real H/V counters.
+
+Controls: the SNES build's Input menu has the twelve pad buttons on its
+first page (X, Y, L and R as well as the NES ones) and turbo and rewind on
+the second ("More..."). A SNES-style USB pad gets B 0, A 1, Y 2, X 3, L 4,
+R 5, Select 8, Start 9 by default; rewind is on Backspace and Backslash.
+
+tools/snes-run runs a ROM without the front end: it saves screenshots and
+frame hashes, and can hold buttons (snes-run game.sfc -f 600 -s 600 a.png
+-h -p 300:10:S).
+
+Next: enhancement chips (DSP-1, Super FX, SA-1), interlace, mid-line
+raster effects, the Super Scope and mouse.
 
 The CPUs only use their bus's read/write/idle, so a static recompiler
 (snes2cpp, like nes2cpp) can later run translated code on the same buses.

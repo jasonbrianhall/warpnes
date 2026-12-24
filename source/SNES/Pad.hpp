@@ -5,15 +5,38 @@
  * A standard SNES controller: 12 buttons, read 16 bits at a time (by the
  * auto-read at vblank into $4218-$421F, or bit by bit from $4016/$4017).
  *
- * The front end still sets the NES-style buttons (A, B, Select, Start, the
- * D-pad) through setButtonState(Player, ControllerButton, bool), so the
- * existing input code drives it unchanged; X, Y, L and R are set with
- * setSNESButton until the Input menu has them.
+ * The front end sets the buttons through setButtonState(Player, button,
+ * bool) as for the NES: 0-7 are the NES ones (A, B, Select, Start, the
+ * D-pad), 8-11 X, Y, L and R (SDLInput's SNES bindings).
  */
 
 #include <cstdint>
-#include "../Emulation/ControllerSDL.hpp"   // ControllerButton, Player
 #include "StateIO.hpp"
+
+// The same enums ControllerSDL.hpp has (and guards), so the core builds
+// without SDL (tools/snes-run)
+#ifndef CONTROLLER_ENUMS_INCLUDED
+#define CONTROLLER_ENUMS_INCLUDED
+enum ControllerButton
+{
+    BUTTON_A      = 0,
+    BUTTON_B      = 1,
+    BUTTON_SELECT = 2,
+    BUTTON_START  = 3,
+    BUTTON_UP     = 4,
+    BUTTON_DOWN   = 5,
+    BUTTON_LEFT   = 6,
+    BUTTON_RIGHT  = 7
+};
+#ifndef PLAYER_ENUM_DEFINED
+#define PLAYER_ENUM_DEFINED
+enum Player
+{
+    PLAYER_1 = 0,
+    PLAYER_2 = 1
+};
+#endif
+#endif
 
 enum SNESButton
 {
@@ -28,9 +51,10 @@ class SNESPad
 public:
     void setButtonState(Player, ControllerButton b, bool down)
     {
-        static const SNESButton fromNES[8] = { SNES_A, SNES_B, SNES_SELECT, SNES_START,
-                                               SNES_UP, SNES_DOWN, SNES_LEFT, SNES_RIGHT };
-        if ((int)b >= 0 && (int)b < 8) setSNESButton(fromNES[b], down);
+        static const SNESButton fromIndex[12] = { SNES_A, SNES_B, SNES_SELECT, SNES_START,
+                                                  SNES_UP, SNES_DOWN, SNES_LEFT, SNES_RIGHT,
+                                                  SNES_X, SNES_Y, SNES_L, SNES_R };
+        if ((int)b >= 0 && (int)b < 12) setSNESButton(fromIndex[b], down);
     }
     void setSNESButton(SNESButton b, bool down)
     {

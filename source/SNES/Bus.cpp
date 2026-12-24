@@ -11,6 +11,7 @@ void SNESBus::reset()
     nmiFlag = timeUp = vblank = autoReadBusy = false;
     memset(joy, 0, sizeof joy);
     for (auto& d : dma) d = DMAChannel();
+    vcounter = 0; lineStartClock = 0;
 }
 
 // Master clocks for one access at addr
@@ -68,6 +69,10 @@ void SNESBus::write(uint32_t addr, uint8_t v)
 
 uint8_t SNESBus::readB(uint8_t reg)
 {
+    if (reg == 0x37) {   // SLHV: latch the counters (only with WRIO bit 7 set)
+        if (wrio & 0x80) ppu.latchCounters(hcounter(), vcounter);
+        return mdr;
+    }
     if (reg < 0x40) return ppu.read(0x2100 | reg, mdr);
     if (reg < 0x80) return apu.cpuRead(reg & 3, clock);
     if (reg == 0x80) { uint8_t v = wram[wramAddr]; wramAddr = (wramAddr + 1) & 0x1FFFF; return v; }
@@ -109,7 +114,11 @@ uint8_t SNESBus::readIO(uint16_t a)
     switch (a) {
     case 0x4210: { uint8_t v = (mdr & 0x70) | (nmiFlag ? 0x80 : 0) | 0x02; nmiFlag = false; return v; }
     case 0x4211: { uint8_t v = (mdr & 0x7F) | (timeUp ? 0x80 : 0); timeUp = false; irqLine = false; return v; }
-    case 0x4212: return (mdr & 0x3E) | (vblank ? 0x80 : 0) | (autoReadBusy ? 0x01 : 0);   // TODO: hblank bit
+    case 0x4212: {
+        int h = hcounter();
+        bool hblank = h < 1 || h >= 274;
+        return (mdr & 0x3E) | (vblank ? 0x80 : 0) | (hblank ? 0x40 : 0) | (autoReadBusy ? 0x01 : 0);
+    }
     case 0x4213: return wrio;
     case 0x4214: return rddiv & 0xFF;
     case 0x4215: return rddiv >> 8;
@@ -152,7 +161,7 @@ void SNESBus::writeIO(uint16_t a, uint8_t v)
         if (!(v & 0x30)) { irqLine = false; timeUp = false; }
         break;
     case 0x4201:
-        if ((wrio & 0x80) && !(v & 0x80)) ppu.latchCounters(0, 0);   // TODO: real H/V
+        if ((wrio & 0x80) && !(v & 0x80)) ppu.latchCounters(hcounter(), vcounter);
         wrio = v;
         break;
     case 0x4202: wrmpya = v; break;
@@ -168,7 +177,7 @@ void SNESBus::writeIO(uint16_t a, uint8_t v)
     case 0x4209: vtimeL = v; break;
     case 0x420A: vtimeH = v & 1; break;
     case 0x420B: runDMA(v); break;
-    case 0x420C: hdmaen = v; break;   // TODO: HDMA
+    case 0x420C: hdmaen = v; break;
     case 0x420D: memsel = v; break;
     }
 }
@@ -204,16 +213,16 @@ void SNESBus::runDMA(uint8_t channels)
     }
 }
 
-void SNESBus::startVBlank(int line)
+void SNESBus::startVBlank()
 {
-    (void)line;
     vblank = true;
     nmiFlag = true;
     if (nmitimen & 0x80) nmiPending = true;
-    if (nmitimen & 0x01) {   // joypad auto-read
+    if (nmitimen & 0x01) {   // joypad auto-read: about 3 lines, $4212 bit 0 meanwhile
         joy[0] = pad1.bits();
         joy[1] = pad2.bits();
         joy[2] = joy[3] = 0;
+        autoReadBusy = true;
     }
 }
 
@@ -221,15 +230,80 @@ void SNESBus::endVBlank()
 {
     vblank = false;
     nmiFlag = false;
-    // TODO: HDMA init for the frame
 }
 
-void SNESBus::lineStart(int line)
+int SNESBus::irqTime(int line) const
 {
-    // V-IRQ only (H/V-IRQ at the right dot comes with the dot clock)
-    uint16_t vtime = (uint16_t)((vtimeH << 8) | vtimeL);
-    if ((nmitimen & 0x30) == 0x20 && line == vtime) { timeUp = true; irqLine = true; }
-    // TODO: HDMA transfer per visible line
+    uint16_t htime = (uint16_t)((htimeH << 8) | htimeL), vtime = (uint16_t)((vtimeH << 8) | vtimeL);
+    switch ((nmitimen >> 4) & 3) {
+    case 1: return htime < 340 ? htime * 4 + 14 : -1;                     // every line at H
+    case 2: return line == vtime ? 10 : -1;                               // line V, its start
+    case 3: return line == vtime && htime < 340 ? htime * 4 + 14 : -1;    // line V at H
+    }
+    return -1;
+}
+
+// HDMA. Each channel's table: a line count byte (bit 7: transfer every
+// line, else once and wait), then the data (direct) or a 16-bit address
+// of it (indirect, in the bank $4307 gives).
+static const uint8_t HDMA_PATTERN[8][4] = {
+    {0,0,0,0}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1},
+    {0,1,2,3}, {0,1,0,1}, {0,0,0,0}, {0,0,1,1},
+};
+static const uint8_t HDMA_LENGTH[8] = { 1, 2, 2, 4, 4, 4, 2, 4 };
+
+void SNESBus::hdmaLoadLine(DMAChannel& d)
+{
+    d.lineCounter = read(((uint32_t)d.aBank << 16) | d.hdmaAddr++);
+    if (d.ctrl & 0x40) {   // indirect: the data's address follows
+        uint8_t lo = read(((uint32_t)d.aBank << 16) | d.hdmaAddr++);
+        uint8_t hi = read(((uint32_t)d.aBank << 16) | d.hdmaAddr++);
+        d.count = (uint16_t)(lo | (hi << 8));
+    }
+    d.hdmaDoTransfer = true;
+    if (d.lineCounter == 0) d.hdmaActive = false;
+}
+
+void SNESBus::hdmaInit()
+{
+    bool any = false;
+    for (int c = 0; c < 8; c++) {
+        DMAChannel& d = dma[c];
+        d.hdmaActive = false;
+        d.hdmaDoTransfer = false;
+        if (!(hdmaen & (1 << c))) continue;
+        any = true;
+        d.hdmaAddr = d.aAddr;
+        d.hdmaActive = true;
+        hdmaLoadLine(d);
+    }
+    if (any) clock += 18;
+}
+
+void SNESBus::hdmaRun()
+{
+    bool any = false;
+    for (int c = 0; c < 8; c++) {
+        DMAChannel& d = dma[c];
+        if (!(hdmaen & (1 << c)) || !d.hdmaActive) continue;
+        any = true;
+        clock += 8;
+        if (d.hdmaDoTransfer) {
+            int mode = d.ctrl & 7;
+            bool indirect = (d.ctrl & 0x40) != 0, toA = (d.ctrl & 0x80) != 0;
+            for (int i = 0; i < HDMA_LENGTH[mode]; i++) {
+                uint32_t a = indirect ? (((uint32_t)d.indirectBank << 16) | d.count++)
+                                      : (((uint32_t)d.aBank << 16) | d.hdmaAddr++);
+                uint8_t b = (uint8_t)(d.bAddr + HDMA_PATTERN[mode][i]);
+                if (toA) write(a, readB(b));
+                else writeB(b, read(a));
+            }
+        }
+        d.lineCounter--;
+        d.hdmaDoTransfer = (d.lineCounter & 0x80) != 0;
+        if (!(d.lineCounter & 0x7F)) hdmaLoadLine(d);
+    }
+    if (any) clock += 18;
 }
 
 void SNESBus::serialize(StateIO& s)
@@ -241,4 +315,5 @@ void SNESBus::serialize(StateIO& s)
     s.pod(nmiFlag); s.pod(timeUp); s.pod(vblank); s.pod(autoReadBusy);
     s.bytes(joy, sizeof joy);
     s.bytes(dma, sizeof dma);
+    s.pod(vcounter); s.pod(lineStartClock);
 }

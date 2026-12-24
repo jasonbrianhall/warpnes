@@ -1202,21 +1202,21 @@ static void mainLoop()
             gui.setFastForwardLabel(!ff ? "" : ffSpeed > 0 ? std::to_string(ffSpeed) + "x" : "Max");
             for (int step = 0; step < frames; step++) {
                 if (ff && ffSpeed == 0 && step > 0 && SDL_GetTicks() - ffStart >= 14) break;
-                bool p1[NES_BUTTONS], p2[NES_BUTTONS];
+                bool p1[PAD_BUTTONS], p2[PAD_BUTTONS];   // the NES buttons; WarpSNES: and X Y L R
                 input.nextFrame();   // turbo A/B
                 input.read(0, keys, p1);
                 input.read(1, keys, p2);
                 // Just back from the rewind menu: wait for the buttons to be let go
                 if (rewindWaitRelease) {
                     bool any = false;
-                    for (int b = 0; b < NES_BUTTONS; b++) any = any || p1[b] || p2[b];
-                    if (any) { for (int b = 0; b < NES_BUTTONS; b++) p1[b] = p2[b] = false; }
+                    for (int b = 0; b < PAD_BUTTONS; b++) any = any || p1[b] || p2[b];
+                    if (any) { for (int b = 0; b < PAD_BUTTONS; b++) p1[b] = p2[b] = false; }
                     else rewindWaitRelease = false;
                 }
                 // $4016 reads player 1 of controller 1, $4017 player 2 of controller 2
                 auto& c1 = smbEngine->getController1();
                 auto& c2 = smbEngine->getController2();
-                for (int b = 0; b < NES_BUTTONS; b++) {
+                for (int b = 0; b < PAD_BUTTONS; b++) {
                     c1.setButtonState(PLAYER_1, (ControllerButton)b, p1[b]);
                     c2.setButtonState(PLAYER_2, (ControllerButton)b, p2[b]);
                 }

@@ -31,6 +31,7 @@ public:
     uint8_t read(uint32_t addr);
     void write(uint32_t addr, uint8_t value);
     void idle() { clock += 6; }          // an internal CPU cycle
+    void idleClocks(int n) { clock += n; }   // the CPU held (DRAM refresh)
 
     uint64_t clock = 0;                  // master clocks since power on
 
@@ -38,11 +39,25 @@ public:
     bool nmiPending = false;
     bool irqLine = false;
 
-    // Frame loop events
-    void startVBlank(int line);
+    // Frame loop events. beginLine first on every line (the bus then knows
+    // the H and V counters); hdmaInit at the top of the frame (line 0) and
+    // hdmaRun each line from 0 through the last visible one, at H = 276;
+    // the H/V timer IRQ when irqTime says.
+    void beginLine(int line, uint64_t start) { vcounter = line; lineStartClock = start; }
+    void startVBlank();
     void endVBlank();
-    void lineStart(int line);
+    void endAutoRead() { autoReadBusy = false; }
+    void hdmaInit();
+    void hdmaRun();
+    // Master clocks into this line at which the H/V timer fires, or -1
+    int irqTime(int line) const;
+    void raiseTimerIRQ() { timeUp = true; irqLine = true; }
     bool inVBlank() const { return vblank; }
+    int hcounter() const
+    {
+        uint64_t d = (clock - lineStartClock) >> 2;
+        return d > 339 ? 339 : (int)d;
+    }
 
     void serialize(StateIO& s);
 
@@ -75,7 +90,12 @@ private:
         uint16_t hdmaAddr = 0xFFFF;      // A2A
         uint8_t lineCounter = 0xFF;
         uint8_t unused = 0xFF;
+        bool hdmaActive = false;         // set up at the top of the frame, not yet ended
+        bool hdmaDoTransfer = false;
     } dma[8];
+    int vcounter = 0;
+    uint64_t lineStartClock = 0;
+    void hdmaLoadLine(DMAChannel& d);
 
     int speed(uint32_t addr) const;
     uint8_t readIO(uint16_t a);

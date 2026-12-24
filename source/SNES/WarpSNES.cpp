@@ -1,6 +1,7 @@
 #include "WarpSNES.hpp"
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -60,16 +61,47 @@ void WarpSNES::update()
     int visible = ppu.overscan() ? SNESPPU::LINES_OVERSCAN : SNESPPU::LINES;
     int top = (SCREEN_H - visible) / 2;   // 8 with 224 lines, 0 with 239
 
-    // Line 0 is vblank's end; lines 1..visible are drawn; then vblank
-    uint64_t lineEnd = bus.clock;
+    // Within each line (master clocks from its start): the H/V timer IRQ
+    // where HTIME/VTIME put it, DRAM refresh at 536 (the CPU stops for 40),
+    // and at 1104 (H = 276) the line is drawn and HDMA runs for the next.
+    // Line 0 ends vblank and sets HDMA up; lines 1..visible are drawn;
+    // vblank (NMI, joypad auto-read) starts on the line after.
+    enum { EV_IRQ, EV_REFRESH, EV_LINE };
+    uint64_t lineStart = bus.clock;
     for (int line = 0; line < lines; line++) {
-        if (line == 0) bus.endVBlank();
-        if (line == visible + 1) bus.startVBlank(line);
-        bus.lineStart(line);
-        lineEnd += CLOCKS_PER_LINE;
-        while (bus.clock < lineEnd) cpu.step();
-        if (line >= 1 && line <= visible && top + line - 1 < SCREEN_H)
-            ppu.renderLine(line, &frame[(top + line - 1) * SCREEN_W]);
+        bus.beginLine(line, lineStart);
+        if (line == 0) { bus.endVBlank(); ppu.frameStart(); }
+        if (line == visible + 1) { bus.startVBlank(); ppu.startVBlank(); }
+        if (line == visible + 4) bus.endAutoRead();
+
+        struct { int t, kind; } ev[3];
+        int n = 0;
+        int irqT = bus.irqTime(line);
+        if (irqT >= 0) ev[n++] = { irqT, EV_IRQ };
+        ev[n++] = { 536, EV_REFRESH };
+        ev[n++] = { 1104, EV_LINE };
+        for (int i = 1; i < n; i++)   // insertion sort, at most 3
+            for (int j = i; j > 0 && ev[j].t < ev[j - 1].t; j--) std::swap(ev[j], ev[j - 1]);
+
+        if (line == 0) {
+            while (bus.clock < lineStart + 12) cpu.step();
+            bus.hdmaInit();
+        }
+        for (int i = 0; i < n; i++) {
+            uint64_t t = lineStart + ev[i].t;
+            while (bus.clock < t) cpu.step();
+            switch (ev[i].kind) {
+            case EV_IRQ: bus.raiseTimerIRQ(); break;
+            case EV_REFRESH: bus.idleClocks(40); break;
+            case EV_LINE:
+                if (line >= 1 && line <= visible && top + line - 1 < SCREEN_H)
+                    ppu.renderLine(line, &frame[(top + line - 1) * SCREEN_W]);
+                if (line <= visible) bus.hdmaRun();
+                break;
+            }
+        }
+        lineStart += CLOCKS_PER_LINE;
+        while (bus.clock < lineStart) cpu.step();
     }
     apu.endFrame(bus.clock);
     frames++;
@@ -109,7 +141,7 @@ void WarpSNES::saveSRAM()
 // ---------------------------------------------------------------- save states
 
 static const char STATE_MAGIC[4] = { 'W', 'S', 'N', 'S' };
-static const uint32_t STATE_VERSION = 2;   // 2: the SPC700 and DSP
+static const uint32_t STATE_VERSION = 3;   // 2: the SPC700 and DSP; 3: the PPU, HDMA
 
 bool WarpSNES::serialize(StateIO& s)
 {
