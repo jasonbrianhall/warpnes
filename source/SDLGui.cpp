@@ -737,8 +737,13 @@ private:
     bool isGame(const std::string& name) const
     {
         std::string l = lower(name);
-        const char* ext = cheatMode ? ".xml" : ".nes";
-        return l.size() > 4 && l.compare(l.size() - 4, 4, ext) == 0;
+        auto endsWith = [&](const char* ext) { return l.size() > 4 && l.compare(l.size() - 4, 4, ext) == 0; };
+        if (cheatMode) return endsWith(".xml");
+#ifdef WARPSNES
+        return endsWith(".sfc") || endsWith(".smc") || endsWith(".swc") || endsWith(".fig");
+#else
+        return endsWith(".nes");
+#endif
     }
 
     bool readDir(const std::string& p)
@@ -1040,12 +1045,11 @@ public:
 
         int ty = y + 29;
         text(x + 6, ty, "Button", C_GRAY);
-        static_assert(INPUT_BINDINGS == 12, "row order");
         text(x + 56, ty, "Key", C_GRAY);
         text(x + 158, ty, "Joystick", C_GRAY);
         bool blink = (now / 400) % 2 == 0;
-        for (int b = 0; b < INPUT_BINDINGS; b++) {
-            int nb = order[b];
+        for (int b = 0; b < rows(); b++) {
+            int nb = rowBinding(b);
             int ry = ty + 10 + b * 13;
             text(x + 6, ry + 3, InputConfig::buttonName(nb), C_TEXT);
 
@@ -1060,10 +1064,18 @@ public:
             joyCell[nb].set(x + 152, ry, w - 158, j);
             joyCell[nb].draw(joyCell[nb].hit(mx(), my()), captureJoy == nb);
         }
-        int sy = ty + 10 + INPUT_BINDINGS * 13;
-        text(x + 6, sy + 3, "Turbo speed:", C_TEXT);
-        rateBtn.set(x + 84, sy, 50, InputConfig::turboRateName(pi.turboRate));
-        rateBtn.draw(rateBtn.hit(mx(), my()));
+        int sy = ty + 10 + ROWS * 13;
+        if (PAGES > 1) {
+            // WarpSNES: the pad on one page, turbo and rewind on the other
+            moreBtn.set(x + 6, sy, 72, page == 0 ? "More..." : "Pad buttons");
+            moreBtn.draw(moreBtn.hit(mx(), my()));
+        }
+        if (onRatePage()) {
+            int rx = PAGES > 1 ? x + 84 : x + 6;
+            text(rx, sy + 3, PAGES > 1 ? "Turbo:" : "Turbo speed:", C_TEXT);
+            rateBtn.set(rx + (PAGES > 1 ? 38 : 78), sy, 50, InputConfig::turboRateName(pi.turboRate));
+            rateBtn.draw(rateBtn.hit(mx(), my()));
+        }
         int by = y + h - 17;
         defaultsBtn.set(x + 6, by, 60, "Defaults");
         okBtn.set(x + w - 112, by, 52, "OK");
@@ -1071,7 +1083,7 @@ public:
         defaultsBtn.draw(defaultsBtn.hit(mx(), my()));
         okBtn.draw(okBtn.hit(mx(), my()));
         cancelBtn.draw(cancelBtn.hit(mx(), my()));
-        text(x + 140, sy + 3, "Del clears", C_GRAY);
+        if (PAGES == 1 || !onRatePage()) text(x + 140 + (PAGES > 1 ? 32 : 0), sy + 3, "Del clears", C_GRAY);
         if (const Button* f = focused()) focusRect(*f);
     }
 
@@ -1109,8 +1121,10 @@ public:
                     pi.joystick = (pi.joystick + 2) % (n + 1) - 1;
                     break;
                 }
-                if (rateBtn.hit(e.x, e.y)) { nextRate(pi); break; }
-                for (int b = 0; b < INPUT_BINDINGS; b++) {
+                if (onRatePage() && rateBtn.hit(e.x, e.y)) { nextRate(pi); break; }
+                if (PAGES > 1 && moreBtn.hit(e.x, e.y)) { page = (page + 1) % PAGES; break; }
+                for (int r = 0; r < rows(); r++) {
+                    int b = rowBinding(r);
                     if (keyBtn[b].hit(e.x, e.y)) {
                         if (e.button == 3) pi.key[b] = 0; else captureKey = b;
                         return DialogResult::Keep;
@@ -1129,17 +1143,24 @@ public:
             case GuiEvent::KeyDown: {
                 // Keyboard use: arrows move the focus, Enter/Space activates,
                 // Delete/Backspace clears a binding, Esc cancels
-                int cols = focusRow == 0 || focusRow == RATE_ROW ? 1 : (focusRow < RATE_ROW ? 2 : 3);
+                int rateCols = PAGES > 1 ? (onRatePage() ? 2 : 1) : 1;
+                int cols = focusRow == 0 ? 1 : focusRow == RATE_ROW ? rateCols : (focusRow < RATE_ROW ? 2 : 3);
                 switch (e.scancode) {
                     case SDL_SCANCODE_ESCAPE: pi = saved; return DialogResult::Close;
-                    case SDL_SCANCODE_UP: focusRow = std::max(0, focusRow - 1); break;
-                    case SDL_SCANCODE_DOWN: focusRow = std::min(RATE_ROW + 1, focusRow + 1); break;
+                    case SDL_SCANCODE_UP:
+                        focusRow = std::max(0, focusRow - 1);
+                        if (focusRow > rows() && focusRow <= ROWS) focusRow = rows();   // past a short page's rows
+                        break;
+                    case SDL_SCANCODE_DOWN:
+                        focusRow = std::min(RATE_ROW + 1, focusRow + 1);
+                        if (focusRow > rows() && focusRow <= ROWS) focusRow = RATE_ROW;
+                        break;
                     case SDL_SCANCODE_LEFT: focusCol = std::max(0, std::min(focusCol, cols - 1) - 1); break;
                     case SDL_SCANCODE_RIGHT: focusCol = std::min(cols - 1, focusCol + 1); break;
                     case SDL_SCANCODE_DELETE:
                     case SDL_SCANCODE_BACKSPACE:
-                        if (focusRow >= 1 && focusRow <= INPUT_BINDINGS) {
-                            int nb = order[focusRow - 1];
+                        if (focusRow >= 1 && focusRow <= rows()) {
+                            int nb = rowBinding(focusRow - 1);
                             if (focusCol == 0) pi.key[nb] = 0; else pi.joyButton[nb] = -1;
                         }
                         break;
@@ -1149,11 +1170,13 @@ public:
                         if (focusRow == 0) {
                             int n = std::max(2, in.joystickCount());
                             pi.joystick = (pi.joystick + 2) % (n + 1) - 1;
-                        } else if (focusRow <= INPUT_BINDINGS) {
-                            int nb = order[focusRow - 1];
+                        } else if (focusRow <= ROWS) {
+                            int nb = rowBinding(focusRow - 1);
+                            if (nb < 0) break;
                             if (std::min(focusCol, 1) == 0) captureKey = nb; else captureJoy = nb;
                         } else if (focusRow == RATE_ROW) {
-                            nextRate(pi);
+                            if (PAGES > 1 && std::min(focusCol, 1) == 0) page = (page + 1) % PAGES;
+                            else if (onRatePage()) nextRate(pi);
                         } else {
                             int c = std::min(focusCol, 2);
                             if (c == 0) in.setDefaults(player);
@@ -1172,10 +1195,32 @@ public:
 
 private:
     // rows in the usual order: directions, then Select, Start, B, A, Turbo B,
-    // Turbo A, then the rewind buttons
-    static constexpr int order[INPUT_BINDINGS] = { 4, 5, 6, 7, 2, 3, 1, 0, TURBO_B, TURBO_A,
-                                                   REWIND_MENU, REWIND_QUICK };
-    enum { RATE_ROW = INPUT_BINDINGS + 1 };
+    // Turbo A, then the rewind buttons. WarpSNES: two pages, the pad's twelve
+    // buttons (directions, Select, Start, B, A, Y, X, L, R), then turbo and
+    // rewind.
+#ifdef WARPSNES
+    enum { PAGES = 2, ROWS = 12 };
+    int rowBinding(int r) const
+    {
+        static const int pad[12] = { 4, 5, 6, 7, 2, 3, 1, 0, PAD_Y, PAD_X, PAD_L, PAD_R };
+        static const int more[4] = { TURBO_B, TURBO_A, REWIND_MENU, REWIND_QUICK };
+        if (page == 0) return pad[r];
+        return r < 4 ? more[r] : -1;
+    }
+    int rows() const { return page == 0 ? 12 : 4; }
+    bool onRatePage() const { return page == 1; }
+#else
+    enum { PAGES = 1, ROWS = 12 };
+    int rowBinding(int r) const
+    {
+        static const int order[12] = { 4, 5, 6, 7, 2, 3, 1, 0, TURBO_B, TURBO_A, REWIND_MENU, REWIND_QUICK };
+        return order[r];
+    }
+    int rows() const { return 12; }
+    bool onRatePage() const { return true; }
+#endif
+    int page = 0;
+    enum { RATE_ROW = ROWS + 1 };
     static void nextRate(PlayerInput& pi)
     {
         pi.turboRate = pi.turboRate >= TURBO_RATE_MAX ? TURBO_RATE_MIN : pi.turboRate + 1;
@@ -1189,15 +1234,19 @@ private:
     const Button* focused() const
     {
         if (focusRow == 0) return &joyBtn;
-        if (focusRow <= INPUT_BINDINGS) {
-            int nb = order[focusRow - 1];
+        if (focusRow <= ROWS) {
+            int nb = rowBinding(focusRow - 1);
+            if (nb < 0) return nullptr;
             return std::min(focusCol, 1) == 0 ? &keyBtn[nb] : &joyCell[nb];
         }
-        if (focusRow == RATE_ROW) return &rateBtn;
+        if (focusRow == RATE_ROW) {
+            if (PAGES > 1 && (std::min(focusCol, 1) == 0 || !onRatePage())) return &moreBtn;
+            return &rateBtn;
+        }
         int c = std::min(focusCol, 2);
         return c == 0 ? &defaultsBtn : (c == 1 ? &okBtn : &cancelBtn);
     }
-    Button joyBtn, keyBtn[INPUT_BINDINGS], joyCell[INPUT_BINDINGS], rateBtn, defaultsBtn, okBtn, cancelBtn;
+    Button joyBtn, keyBtn[INPUT_BINDINGS], joyCell[INPUT_BINDINGS], rateBtn, moreBtn, defaultsBtn, okBtn, cancelBtn;
 };
 
 // --- rewind: pick a snapshot to go back to (Switch Online style)
@@ -1473,23 +1522,38 @@ private:
 class AboutDialog : public GuiDialog
 {
 public:
+#ifdef WARPSNES
+    AboutDialog(Gui& g) : GuiDialog(g, "About WarpSNES", 232, 190) {}
+#else
     AboutDialog(Gui& g) : GuiDialog(g, "About WarpNES", 232, 190) {}
+#endif
     void draw(uint32_t) override
     {
         place();
         window(x, y, w, h, title);
         static const char* const lines[] = {
+#ifdef WARPSNES
+            "WarpSNES - SNES emulator",
+#else
             "WarpNES - NES emulator",
+#endif
             "",
             "Esc         Menus (pauses game)",
             "Ctrl+O      Load game",
             "Ctrl+R      Reset",
             "Ctrl+P      Pause",
+#ifdef WARPSNES
+            "Ctrl+= -  M Volume up/down, mute",
+            "F5-F8       Save state (Shift: load)",
+            "Backspace   Rewind menu",
+            "\\           Back 5 seconds",
+#else
             "Ctrl+G      Game Genie codes",
             "Ctrl+= -  M Volume up/down, mute",
             "F5-F8       Save state (Shift: load)",
             "Backspace   Rewind menu (pad L1)",
             "\\           Back 5 seconds (pad R1)",
+#endif
             "Tab (hold)  Fast forward",
 #ifndef __DJGPP__
             "F11         Full screen",

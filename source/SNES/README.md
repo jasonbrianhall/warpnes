@@ -1,0 +1,64 @@
+WarpSNES (snes branch)
+======================
+
+The SNES core for the WarpNES front end. `source/Core.hpp` picks the core at
+build time; the SDL front end, rewind, the GUI and the MS-DOS video code are
+shared.
+
+    make linux-snes          build/linux-snes/warpsnes-sdl
+    make windows-snes        build/windows-snes/warpsnes-sdl.exe
+    make -C msdos snes       msdos/warpsnes.exe
+
+Where it stands: cartridge loading (LoROM/HiROM/ExHiROM, SRAM), the bus and
+memory timing, DMA, the CPU's I/O registers, NMI/IRQ, joypad auto-read, PPU
+registers and VRAM/CGRAM/OAM ports, save states, and the full 65C816: every
+opcode and addressing mode, 8/16-bit M/X, emulation and native mode, decimal
+mode, interrupts, block moves, and the chip's own cycle-by-cycle bus
+activity. It passes all 5,080,400 SingleStepTests 65816 tests, registers,
+memory and bus cycles (tools/cpu65816test).
+
+Sound (APU): the SPC700 (SPC700.cpp, every opcode with its bus cycles; passes
+all 256,000 SingleStepTests spc700 tests, tools/spc700test), its bus with the
+IPL boot ROM, the three timers and the four ports to the main CPU
+(SPCBus.cpp), and the S-DSP (DSP.cpp): BRR decoding, gaussian interpolation,
+pitch modulation, noise, ADSR and GAIN envelopes, key on/off, and echo with
+its FIR filter. The SPC700 catches up with the main CPU when the CPU touches
+a port and at the end of each frame. The DSP runs a sample at a time (32 kHz)
+and the APU resamples it to the device's rate: 16-bit stereo in the SDL
+front end, or 8-bit mono where the device won't open that.
+tools/apu-test uploads a program through the IPL ROM and checks the timers
+and the pitch of the sound it plays.
+
+Video (PPU.cpp), drawn a line at a time: BG modes 0-7 (2/4/8 bpp, 8x8 and
+16x16 tiles, 32/64-tile maps, scrolling, mosaic, offset-per-tile in modes
+2, 4 and 6, direct colour), mode 7 with its matrix, wrap/clip modes and
+EXTBG, sprites (all OBSEL sizes, 32 per line and 34 tiles per line with
+the $213E flags, priority rotation), both windows with their logic for
+each layer and for colour math, main and sub screens, colour math (add,
+subtract, half, sub screen or fixed colour, clip to black), brightness and
+forced blank. Hi-res (modes 5 and 6, pseudo hi-res) is drawn 512 wide and
+each pair of pixels averaged into the 256-wide picture. Not done:
+interlace (both fields draw the same lines), mid-line register changes
+(a line is drawn whole at H = 276, so a write halfway along a line counts
+for all of it).
+
+Timing (WarpSNES::update, Bus.cpp): each line is 1364 master clocks; the
+H/V timer IRQ fires at HTIME/VTIME, DRAM refresh holds the CPU for 40
+clocks, then the line is drawn and HDMA runs (direct and indirect tables,
+all transfer modes). $4212 has the vblank, hblank and auto-read bits,
+$2137 and $4201 latch the real H/V counters.
+
+Controls: the SNES build's Input menu has the twelve pad buttons on its
+first page (X, Y, L and R as well as the NES ones) and turbo and rewind on
+the second ("More..."). A SNES-style USB pad gets B 0, A 1, Y 2, X 3, L 4,
+R 5, Select 8, Start 9 by default; rewind is on Backspace and Backslash.
+
+tools/snes-run runs a ROM without the front end: it saves screenshots and
+frame hashes, and can hold buttons (snes-run game.sfc -f 600 -s 600 a.png
+-h -p 300:10:S).
+
+Next: enhancement chips (DSP-1, Super FX, SA-1), interlace, mid-line
+raster effects, the Super Scope and mouse.
+
+The CPUs only use their bus's read/write/idle, so a static recompiler
+(snes2cpp, like nes2cpp) can later run translated code on the same buses.

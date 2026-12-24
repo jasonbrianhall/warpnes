@@ -3,3 +3,7 @@ SMBRom.cpp
 SMBRom.hpp
 rom_to_header
 
+
+# SNES ROMs
+*.sfc
+*.smc

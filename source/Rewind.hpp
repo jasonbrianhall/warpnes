@@ -17,7 +17,13 @@
 #include <string>
 #include <vector>
 
+#ifdef WARPSNES
+class WarpSNES;
+typedef WarpSNES EmuCore;
+#else
 class WarpNES;
+typedef WarpNES EmuCore;
+#endif
 
 class RewindHistory
 {
@@ -45,7 +51,7 @@ public:
 
     // Call once per emulated frame, after the frame is drawn: takes a
     // snapshot when one is due. picture: 256x240 RGB565.
-    void frameDone(WarpNES& engine, const uint16_t* picture);
+    void frameDone(EmuCore& engine, const uint16_t* picture);
 
     // Emulated frames since the game was loaded (ages are counted from it,
     // so time spent paused or in the menus doesn't count)
@@ -61,7 +67,7 @@ public:
     // Go back to snapshot i. The snapshots after it are dropped: playing
     // on from there is a new timeline. Returns false if the state didn't
     // load.
-    bool rewindTo(WarpNES& engine, size_t i);
+    bool rewindTo(EmuCore& engine, size_t i);
 
     // The newest snapshot at least `seconds` old (or the oldest there is);
     // -1 if there are none

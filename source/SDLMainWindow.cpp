@@ -24,14 +24,13 @@
 #endif
 #include "UserData.hpp"
 
-#include "Emulation/WarpNES.hpp"
+#include "Core.hpp"   // WarpNES, or WarpSNES in the SNES build
 #include "Emulation/ControllerSDL.hpp"
 #include "Configuration.hpp"
 #include "Volume.hpp"
 #include "Constants.hpp"
 #include "SDLCacheScaling.hpp"
 #include "SDLGui.hpp"
-#include "Emulation/GameGenie.hpp"
 #include "SDLInput.hpp"
 #include "Rewind.hpp"
 #ifndef __DJGPP__
@@ -42,7 +41,7 @@
 // apart from CONFIG_FILE_NAME, whose key codes belong to the Allegro build.
 // In the user's config folder (MS-DOS: the folder it was started from),
 // like CONFIG_FILE_NAME; see UserData.hpp.
-static std::string settingsFile = "warpnes.ini";
+static std::string settingsFile = SETTINGS_FILE;
 #define SDL_SETTINGS_FILE settingsFile
 
 static SDLScalingCache* scalingCache = nullptr;
@@ -50,7 +49,7 @@ static SDL_Window* window;
 static SDL_Renderer* renderer;
 static SDL_Texture* texture;
 static SDL_Texture* scanlineTexture;
-static WarpNES* smbEngine = nullptr;     // the running game (null: none loaded)
+static EmuCore* smbEngine = nullptr;     // the running game (null: none loaded)
 static GameGenie* gameGenie = nullptr;   // its Game Genie codes
 static uint32_t renderBuffer[RENDER_WIDTH * RENDER_HEIGHT];
 static uint16_t renderBuffer16[RENDER_WIDTH * RENDER_HEIGHT];
@@ -83,6 +82,18 @@ static bool paused = false;
 static int volumePercent = 100;          // warpnes.ini [sound] volume, 0-100
 static bool soundMuted = false;          // [sound] mute
 static volatile int audioGain = 256;     // read by the audio callback (0-256)
+static bool audioS16 = false;            // the device took 16-bit stereo (SNES core)
+static int audioRate = 0;                // 0: no audio device
+
+// Tell a new emulator what the audio device opened as
+static void setCoreAudioFormat(EmuCore* engine)
+{
+#ifdef CORE_AUDIO_S16
+    if (engine && audioRate) engine->setAudioFormat(audioRate, audioS16);
+#else
+    (void)engine;
+#endif
+}
 // Keys pressed with Ctrl (shortcuts such as Ctrl+M): kept from the game until
 // they are let go, so a shortcut doesn't also press a button (M is Turbo A)
 static const int KEY_COUNT = 512;
@@ -148,11 +159,12 @@ static void audioCallback(void* userdata, uint8_t* buffer, int len)
     if (smbEngine != nullptr)
     {
         smbEngine->audioCallback(buffer, len);
-        applyVolumeS8(buffer, len, audioGain);
+        if (audioS16) applyVolumeS16(buffer, len, audioGain);
+        else applyVolumeS8(buffer, len, audioGain);
     }
     else
     {
-        memset(buffer, 0, len);   // AUDIO_S8 silence
+        memset(buffer, 0, len);   // AUDIO_S8 / AUDIO_S16 silence
     }
 }
 
@@ -294,7 +306,7 @@ public:
     bool loadGame(const std::string& path) override
     {
         autoSave();   // the game being left, if any
-        WarpNES* engine = new WarpNES();
+        EmuCore* engine = new EmuCore();
         printf("Loading ROM: %s\n", path.c_str());
         if (!path.empty()) LOG("Load game: %s", path.c_str());
         if (!engine->loadROM(path)) {
@@ -303,11 +315,12 @@ public:
             delete engine;
             return false;
         }
+        setCoreAudioFormat(engine);
         engine->reset();
         // A fresh emulator per game: loading into the old one keeps some of
         // its state. The old one saves its battery RAM when deleted.
         SDL_LockAudio();
-        WarpNES* old = smbEngine;
+        EmuCore* old = smbEngine;
         smbEngine = engine;
         GameGenie* oldGG = gameGenie;
         gameGenie = new GameGenie(engine);
@@ -756,12 +769,25 @@ static bool initialize()
         // uses. With one, SDL2 may hand the callback the device's own
         // format instead (on Windows, WASAPI's 32-bit float stereo), and
         // the 8-bit samples written into it come out as silence.
-        if (SDL_OpenAudio(&desiredSpec, NULL) < 0)
+        bool opened = false;
+#ifdef CORE_AUDIO_S16
+        // The SNES core makes 16-bit stereo; 8-bit mono if that won't open
+        desiredSpec.format = AUDIO_S16SYS;
+        desiredSpec.channels = 2;
+        opened = audioS16 = SDL_OpenAudio(&desiredSpec, NULL) == 0;
+        if (!opened) {
+            desiredSpec.format = AUDIO_S8;
+            desiredSpec.channels = 1;
+        }
+#endif
+        if (!opened && SDL_OpenAudio(&desiredSpec, NULL) < 0)
         {
             std::cout << "SDL_OpenAudio() failed, no sound: " << SDL_GetError() << std::endl;
         }
         else
         {
+            audioRate = desiredSpec.freq;
+            setCoreAudioFormat(smbEngine);
             // Start playing audio
             SDL_PauseAudio(0);
         }
@@ -1176,21 +1202,21 @@ static void mainLoop()
             gui.setFastForwardLabel(!ff ? "" : ffSpeed > 0 ? std::to_string(ffSpeed) + "x" : "Max");
             for (int step = 0; step < frames; step++) {
                 if (ff && ffSpeed == 0 && step > 0 && SDL_GetTicks() - ffStart >= 14) break;
-                bool p1[NES_BUTTONS], p2[NES_BUTTONS];
+                bool p1[PAD_BUTTONS], p2[PAD_BUTTONS];   // the NES buttons; WarpSNES: and X Y L R
                 input.nextFrame();   // turbo A/B
                 input.read(0, keys, p1);
                 input.read(1, keys, p2);
                 // Just back from the rewind menu: wait for the buttons to be let go
                 if (rewindWaitRelease) {
                     bool any = false;
-                    for (int b = 0; b < NES_BUTTONS; b++) any = any || p1[b] || p2[b];
-                    if (any) { for (int b = 0; b < NES_BUTTONS; b++) p1[b] = p2[b] = false; }
+                    for (int b = 0; b < PAD_BUTTONS; b++) any = any || p1[b] || p2[b];
+                    if (any) { for (int b = 0; b < PAD_BUTTONS; b++) p1[b] = p2[b] = false; }
                     else rewindWaitRelease = false;
                 }
                 // $4016 reads player 1 of controller 1, $4017 player 2 of controller 2
-                Controller& c1 = smbEngine->getController1();
-                Controller& c2 = smbEngine->getController2();
-                for (int b = 0; b < NES_BUTTONS; b++) {
+                auto& c1 = smbEngine->getController1();
+                auto& c2 = smbEngine->getController2();
+                for (int b = 0; b < PAD_BUTTONS; b++) {
                     c1.setButtonState(PLAYER_1, (ControllerButton)b, p1[b]);
                     c2.setButtonState(PLAYER_2, (ControllerButton)b, p2[b]);
                 }
@@ -1308,12 +1334,12 @@ int main(int argc, char** argv)
 #ifdef __DJGPP__
     // First, before anything is printed (setvbuf after output is undefined)
     setvbuf(stdout, NULL, _IONBF, 0); // WARPNES ROM.NES > LOG.TXT keeps everything, even after a crash
-    printf("WarpNES starting\n");
+    printf(APP_TITLE " starting\n");
     logStart();   // in the starting folder, before the browser moves
-    LOG("WarpNES starting%s%s", noGame ? "" : ": ", game.c_str());
+    LOG(APP_TITLE " starting%s%s", noGame ? "" : ": ", game.c_str());
 #endif
     userDataDir();   // MS-DOS: remember the starting folder before the browser moves
-    settingsFile = userDataPath("warpnes.ini");
+    settingsFile = userDataPath(SETTINGS_FILE);
 #ifdef __DJGPP__
     // Long file names when DOS has them (Windows 9x, DOSLFN; SET LFN=N turns
     // them off); show short names as they are rather than lowercased

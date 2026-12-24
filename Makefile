@@ -595,6 +595,66 @@ install-deps:
 	@echo "Note: MinGW SDL2, Allegro, and GTK4 libraries may need manual installation"
 
 # Clean target
+#
+# WarpSNES: the same SDL front end with the SNES core (source/SNES), picked
+# by -DWARPSNES (see source/Core.hpp). make linux-snes / windows-snes;
+# for MS-DOS: make -C msdos snes
+#
+SNES_CORE_FILES = \
+    source/SNES/WarpSNES.cpp \
+    source/SNES/Cartridge.cpp \
+    source/SNES/Bus.cpp \
+    source/SNES/CPU65816.cpp \
+    source/SNES/PPU.cpp \
+    source/SNES/APU.cpp \
+    source/SNES/SPCBus.cpp \
+    source/SNES/SPC700.cpp \
+    source/SNES/DSP.cpp
+
+SNES_SOURCE_FILES = $(SNES_CORE_FILES) \
+    source/Configuration.cpp \
+    source/helper.cpp \
+    source/SDLMainWindow.cpp \
+    source/SDLGui.cpp \
+    source/SDLInput.cpp \
+    source/Rewind.cpp \
+    source/SDLCacheScaling.cpp \
+    source/XBRZScaler.cpp \
+    source/Emulation/ControllerSDL.cpp
+
+BUILD_DIR_LINUX_SNES = $(BUILD_DIR)/linux-snes
+BUILD_DIR_WIN_SNES = $(BUILD_DIR)/windows-snes
+TARGET_LINUX_SNES = warpsnes-sdl
+TARGET_WIN_SNES = warpsnes-sdl.exe
+OBJS_LINUX_SNES = $(addprefix $(BUILD_DIR_LINUX_SNES)/,$(patsubst %.cpp,%.snes.o,$(SNES_SOURCE_FILES)))
+OBJS_WIN_SNES = $(addprefix $(BUILD_DIR_WIN_SNES)/,$(patsubst %.cpp,%.win.snes.o,$(SNES_SOURCE_FILES)))
+CXXFLAGS_LINUX_SNES = $(CXXFLAGS_LINUX_SDL) -O2 -DWARPSNES
+CXXFLAGS_WIN_SNES = $(CXXFLAGS_WIN_SDL) -O2 -DWARPSNES
+
+.PHONY: linux-snes windows-snes
+linux-snes: $(BUILD_DIR_LINUX_SNES)/$(TARGET_LINUX_SNES)
+windows-snes: $(BUILD_DIR_WIN_SNES)/$(TARGET_WIN_SNES)
+	@if [ -f build/windows-sdl/collect_dlls.sh ]; then \
+		build/windows-sdl/collect_dlls.sh $< $(DLL_SOURCE_DIR) $(BUILD_DIR_WIN_SNES); fi
+
+$(BUILD_DIR_LINUX_SNES)/$(TARGET_LINUX_SNES): $(OBJS_LINUX_SNES)
+	$(CXX_LINUX) $^ -o $@ $(LDFLAGS_LINUX_SDL)
+	@echo "Linux SNES build complete: $@"
+
+$(BUILD_DIR_LINUX_SNES)/%.snes.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX_LINUX) $(CXXFLAGS_LINUX_SNES) -c $< -o $@
+
+$(BUILD_DIR_WIN_SNES)/$(TARGET_WIN_SNES): $(OBJS_WIN_SNES)
+	$(CXX_WIN) $^ -o $@ $(LDFLAGS_WIN_SDL)
+	@echo "Windows SNES build complete: $@"
+
+$(BUILD_DIR_WIN_SNES)/%.win.snes.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX_WIN) $(CXXFLAGS_WIN_SNES) -c $< -o $@
+
+$(BUILD_DIR_LINUX_SNES)/source/SDLMainWindow.snes.o $(BUILD_DIR_WIN_SNES)/source/SDLMainWindow.win.snes.o: $(TITLE_STAMP)
+
 .PHONY: clean
 clean:
 	@echo "Cleaning build files..."
@@ -617,6 +677,7 @@ clean:
 	rm -f $(BUILD_DIR_WIN_NSF)/$(TARGET_WIN_NSF) 2>/dev/null || true
 	rm -f $(BUILD_DIR_LINUX_NSF_DEBUG)/$(TARGET_LINUX_NSF_DEBUG) 2>/dev/null || true
 	rm -f $(BUILD_DIR_WIN_NSF_DEBUG)/$(TARGET_WIN_NSF_DEBUG) 2>/dev/null || true
+	rm -f $(BUILD_DIR_LINUX_SNES)/$(TARGET_LINUX_SNES) $(BUILD_DIR_WIN_SNES)/$(TARGET_WIN_SNES) 2>/dev/null || true
 
 # Test builds (quick compilation test)
 .PHONY: test-builds

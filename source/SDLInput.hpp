@@ -23,7 +23,17 @@ class SimpleINI;
 enum { NES_BUTTONS = 8 };   // A, B, Select, Start, Up, Down, Left, Right (ControllerButton order)
 // the NES buttons, then the turbo buttons, then rewind: the rewind menu and
 // quick rewind (back about 5 seconds), L1 and R1 on most pads
-enum { TURBO_A = 8, TURBO_B = 9, REWIND_MENU = 10, REWIND_QUICK = 11, INPUT_BINDINGS = 12 };
+enum { TURBO_A = 8, TURBO_B = 9, REWIND_MENU = 10, REWIND_QUICK = 11 };
+#ifdef WARPSNES
+// WarpSNES: the SNES pad's X, Y, L and R as well. The pad's buttons go to
+// the core as 0-7 (the NES ones) and 8-11 (X, Y, L, R): PAD_BUTTONS.
+// Its L and R take the pad's shoulder buttons, so rewind is on the
+// keyboard by default (Backspace, Backslash), and can be put on spare
+// pad buttons in the Input menu.
+enum { PAD_X = 12, PAD_Y = 13, PAD_L = 14, PAD_R = 15, INPUT_BINDINGS = 16, PAD_BUTTONS = 12 };
+#else
+enum { INPUT_BINDINGS = 12, PAD_BUTTONS = NES_BUTTONS };
+#endif
 enum { TURBO_RATE_MIN = 1, TURBO_RATE_MAX = 4 };
 
 struct PlayerInput
@@ -58,9 +68,10 @@ public:
     bool keyIs(int scancode, int b) const;
     bool joyButtonIs(int j, int button, int b) const;
 
-    // Current state of player p's NES buttons, from the keyboard state and
-    // the joysticks.
-    void read(int p, const Uint8* keys, bool out[NES_BUTTONS]) const;
+    // Current state of player p's pad buttons (PAD_BUTTONS of them: the
+    // NES ones, then X, Y, L, R on the SNES build), from the keyboard state
+    // and the joysticks.
+    void read(int p, const Uint8* keys, bool out[PAD_BUTTONS]) const;
     // Every binding of player p, without turbo: held or not. keys null:
     // the joystick only.
     void held(int p, const Uint8* keys, bool out[INPUT_BINDINGS]) const;
