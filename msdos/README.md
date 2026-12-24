@@ -132,6 +132,13 @@ GNU make.
     make dist             # build/dist/WARPNES: the files to copy to a DOS machine
     make clean
 
+WarpSNES, the SNES emulator, from the same folder (from the top folder:
+`make dos-snes` and `make dos-snes-dist`):
+
+    make snes                      # warpsnes.exe
+    make run SNES=1 ROM=GAME.SFC   # play it in DOSBox
+    make snes-dist                 # build/dist/WARPSNES
+
 `make msdos_original` makes a warpnes.exe that needs CWSDPMI.EXE (copied
 next to it) or another DPMI host.
 

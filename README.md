@@ -63,10 +63,12 @@ Joystick support is available on the SDL builds. Turbo rates (30 / 15 / 10 / 7.5
 | Ctrl+P           | Pause                                               |
 | Ctrl+= / Ctrl+-  | Volume up / down                                    |
 | Ctrl+M           | Mute                                                |
-| F11              | Fullscreen (Linux)                                  |
+| F11              | Fullscreen (Linux, Windows; in the menus too)       |
 | Alt+X            | Quit                                                |
 
 Quitting normally saves progress so the game resumes next time. Turn this off with **Game → Resume at Start**, or use Ctrl+R to start over.
+
+On Linux and Windows the game pauses while its window is in the background (another window has the focus) and carries on when you come back. Turn this off with **Game → Pause in Background**.
 
 The mouse cursor hides during play and reappears when you move the mouse.
 
@@ -131,6 +133,29 @@ Two options:
    ./build_dos.sh  # requires Docker
    ```
 
+### WarpSNES (SNES emulator)
+
+WarpSNES is the SNES emulator built from this tree: the same SDL front end
+(menus, save states, rewind, fast-forward) with the SNES core in
+`source/SNES`. It builds alongside WarpNES and doesn't change the NES builds.
+
+| Platform | Command | Output |
+|----------|---------|--------|
+| Linux | `make linux-snes` (or `make snes`) | `build/linux-snes/warpsnes-sdl` |
+| Windows, MinGW cross-compile | `make windows-snes` | `build/windows-snes/warpsnes-sdl.exe` |
+| Windows, MSVC + vcpkg | `cmake -S . -B build-snes -A x64 -DWARPSNES=ON -DCMAKE_TOOLCHAIN_FILE=.../vcpkg.cmake`<br>`cmake --build build-snes --config Release` | `build-snes/Release/WarpSNES.exe` |
+| MS-DOS | `make dos-snes` (or `cd msdos && make snes`) | `msdos/warpsnes.exe` |
+| MS-DOS folder for a DOS machine | `make dos-snes-dist` | `msdos/build/dist/WARPSNES` |
+
+The dependencies are the same as for the SDL build of WarpNES (SDL2; DJGPP
+or Docker for MS-DOS). `make help` lists every target.
+
+```bash
+./build/linux-snes/warpsnes-sdl game.sfc
+# Windows: WarpSNES.exe game.sfc (MSVC) or warpsnes-sdl.exe game.sfc (MinGW)
+# DOS:     WARPSNES.EXE GAME.SFC
+```
+
 ## Usage
 
 ```bash
@@ -181,15 +206,15 @@ Settings are stored next to the executable (or under `%APPDATA%\WarpNES` for the
 - Input (keys, joystick buttons, turbo rates, Zapper)
 - Video (scale, filter, display mode on DOS)
 - Sound (volume, mute)
-- Game (fast-forward speed, resume behavior)
+- Game (fast-forward speed, resume behavior, pause in background)
 
 ## Releases
 
-Every push to `main` builds and publishes a GitHub release (date-based tags such as `2026.12.18a`) containing:
+Every push to `main` builds and publishes a GitHub release (date-based tags such as `2026.12.18a`) containing the following. Each one has both WarpNES and WarpSNES:
 
-- **WarpNES-Windows-x64.msi** – installer (Start Menu + optional desktop shortcut)
-- **WarpNES-Windows-x64-Portable.zip** – portable exe
-- **WarpNES-DOS.zip** – MS-DOS / FreeDOS build (`WARPNES.EXE` with CWSDPMI embedded)
+- **WarpNES-Windows-x64.msi** – installer (Start Menu + optional desktop shortcuts for both)
+- **WarpNES-Windows-x64-Portable.zip** – portable `WarpNES.exe` and `WarpSNES.exe`
+- **WarpNES-DOS.zip** – MS-DOS / FreeDOS build (`WARPNES.EXE` and `WARPSNES.EXE` with CWSDPMI embedded)
 
 Silent MSI install:
 

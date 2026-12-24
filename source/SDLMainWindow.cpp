@@ -77,6 +77,11 @@ static void autoSave();
 static bool autoLoad();
 static bool running = true;
 static bool paused = false;
+// Pause when the window loses focus ([general] pause_in_background, on by
+// default): the game stops and the loop sleeps until the window is back
+static bool pauseInBackgroundOn = true;
+static bool windowFocused = true;
+static bool backgroundPaused() { return pauseInBackgroundOn && !windowFocused; }
 
 // Zapper (light gun, port 2), aimed with the mouse
 static int volumePercent = 100;          // warpnes.ini [sound] volume, 0-100
@@ -207,6 +212,10 @@ static const uint16_t OVERLAY_KEY = 0xF81F;  // magenta: not a GUI colour; trans
 static const int MAX_OVERLAY_SCALE = 8;
 
 // Where the picture goes in the renderer's output (pixels)
+// Set when the renderer may have lost what the textures held (the
+// picture and the menus are then uploaded again even if they didn't change)
+static bool texturesLost = true;
+
 static SDL_Rect pictureRect(int outW, int outH)
 {
     SDL_Rect r;
@@ -272,7 +281,11 @@ static void logStart()
     if (!logEnabled || !getcwd(logPath, PATH_MAX)) { logPath[0] = 0; return; }
     size_t n = strlen(logPath);
     if (n && logPath[n - 1] != '/' && logPath[n - 1] != '\\') strcat(logPath, "/");
+#ifdef WARPSNES
+    strcat(logPath, "WARPSNES.LOG");   // next to WarpNES's in the same folder
+#else
     strcat(logPath, "WARPNES.LOG");
+#endif
     FILE* f = fopen(logPath, "w");   // a new log each run
     if (f) fclose(f); else logPath[0] = 0;
 }
@@ -414,6 +427,13 @@ public:
     {
         autoResumeOn = on;
         settings.setInt("general", "auto_resume", on ? 1 : 0);
+        saveSettings();
+    }
+    bool pauseInBackground() override { return pauseInBackgroundOn; }
+    void setPauseInBackground(bool on) override
+    {
+        pauseInBackgroundOn = on;
+        settings.setInt("general", "pause_in_background", on ? 1 : 0);
         saveSettings();
     }
 
@@ -686,6 +706,7 @@ static bool initialize()
     volumePercent = std::max(0, std::min(100, settings.getInt("sound", "volume", 100)));
     soundMuted = settings.getInt("sound", "mute", 0) != 0;
     autoResumeOn = settings.getInt("general", "auto_resume", 1) != 0;
+    pauseInBackgroundOn = settings.getInt("general", "pause_in_background", 1) != 0;
     ffSpeed = settings.getInt("general", "fast_forward_speed", 3);
     if (ffSpeed != 0 && (ffSpeed < 2 || ffSpeed > 4)) ffSpeed = 3;
     ffJoyButton = settings.getInt("input", "fast_forward_joy", -1);
@@ -843,18 +864,29 @@ static void present(const uint16_t* frame, const uint16_t* overlay = nullptr)
     SDL_GetRendererOutputSize(renderer, &outW, &outH);
     SDL_Rect dst = pictureRect(outW, outH);
 
-    // The game picture, through the filter (xBRZ 2x-4x) if one is chosen
-    convertRGB565ToARGB8888(frame, renderBuffer, RENDER_WIDTH, RENDER_HEIGHT);
+    // The game picture, through the filter (xBRZ 2x-4x) if one is chosen.
+    // Converted and uploaded only when it changed (paused, in the menus
+    // and dialogs it stays the same)
+    static uint16_t shownFrame[RENDER_WIDTH * RENDER_HEIGHT];
+    static int shownFilter = -1;
     int f = filterMode == FILTER_NONE ? 1 : filterMode + 1;
     int tw = RENDER_WIDTH * f, th = RENDER_HEIGHT * f;
-    const uint32_t* pixels = renderBuffer;
-    if (f > 1) {
-        filterBuffer.resize((size_t)tw * th);
-        xbrzStyleScale(f, renderBuffer, filterBuffer.data(), RENDER_WIDTH, RENDER_HEIGHT);
-        pixels = filterBuffer.data();
-    }
+    bool newTexture = !texture || textureW != tw || textureH != th;
     if (!sizeTexture(texture, textureW, textureH, tw, th, SDL_TEXTUREACCESS_STREAMING)) return;
-    SDL_UpdateTexture(texture, NULL, pixels, tw * (int)sizeof(uint32_t));
+    bool lost = texturesLost;
+    texturesLost = false;
+    if (lost || newTexture || shownFilter != filterMode || memcmp(shownFrame, frame, sizeof(shownFrame)) != 0) {
+        memcpy(shownFrame, frame, sizeof(shownFrame));
+        shownFilter = filterMode;
+        convertRGB565ToARGB8888(frame, renderBuffer, RENDER_WIDTH, RENDER_HEIGHT);
+        const uint32_t* pixels = renderBuffer;
+        if (f > 1) {
+            filterBuffer.resize((size_t)tw * th);
+            xbrzStyleScale(f, renderBuffer, filterBuffer.data(), RENDER_WIDTH, RENDER_HEIGHT);
+            pixels = filterBuffer.data();
+        }
+        SDL_UpdateTexture(texture, NULL, pixels, tw * (int)sizeof(uint32_t));
+    }
 
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
@@ -883,18 +915,27 @@ static void present(const uint16_t* frame, const uint16_t* overlay = nullptr)
     // Menus, pointer and crosshair over it, sharp: the layer is drawn at
     // overlayScale, near the picture's size on the screen
     if (overlay) {
+        // The menus mostly stay the same from frame to frame (the game
+        // browser, a dialog): converted and uploaded only when they change.
+        // The layer can be several megapixels in full screen.
+        static std::vector<uint16_t> shownOverlay;
         int ow = RENDER_WIDTH * overlayScale, oh = RENDER_HEIGHT * overlayScale;
-        overlayBuffer.resize((size_t)ow * oh);
-        for (size_t i = 0; i < overlayBuffer.size(); i++) {
-            uint16_t c = overlay[i];
-            if (c == OVERLAY_KEY) { overlayBuffer[i] = 0; continue; }
-            uint32_t r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
-            overlayBuffer[i] = 0xFF000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
-        }
+        size_t n = (size_t)ow * oh;
+        bool newTexture = !overlayTex || overlayTexW != ow || overlayTexH != oh;
         if (sizeTexture(overlayTex, overlayTexW, overlayTexH, ow, oh, SDL_TEXTUREACCESS_STREAMING)) {
+            if (lost || newTexture || shownOverlay.size() != n || memcmp(shownOverlay.data(), overlay, n * 2) != 0) {
+                shownOverlay.assign(overlay, overlay + n);
+                overlayBuffer.resize(n);
+                for (size_t i = 0; i < n; i++) {
+                    uint16_t c = overlay[i];
+                    if (c == OVERLAY_KEY) { overlayBuffer[i] = 0; continue; }
+                    uint32_t r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
+                    overlayBuffer[i] = 0xFF000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+                }
+                SDL_UpdateTexture(overlayTex, NULL, overlayBuffer.data(), ow * (int)sizeof(uint32_t));
+            }
             SDL_SetTextureBlendMode(overlayTex, SDL_BLENDMODE_BLEND);
             SDL_SetTextureScaleMode(overlayTex, (dst.w == ow && dst.h == oh) ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
-            SDL_UpdateTexture(overlayTex, NULL, overlayBuffer.data(), ow * (int)sizeof(uint32_t));
             SDL_RenderCopy(renderer, overlayTex, NULL, &dst);
         }
     }
@@ -942,13 +983,15 @@ static void hotkey(int sc, bool ctrl, bool shift)
         if (shift) host.loadState(slot); else host.saveState(slot);
         return;
     }
-#ifndef __DJGPP__
-    if (sc == SDL_SCANCODE_F11) {
-        host.setVideoMode(fullscreen ? windowScale - 1 : 5);
-        return;
-    }
-#endif
 }
+
+#ifndef __DJGPP__
+// F11: full screen on and off, in the game and in the menus and dialogs
+static void toggleFullscreen()
+{
+    host.setVideoMode(fullscreen ? windowScale - 1 : 5);
+}
+#endif
 
 // Left button in the game (the GUI didn't take it): the Zapper's trigger
 static void zapperButton(const GuiEvent& ge)
@@ -1010,6 +1053,12 @@ static void handleEvent(const SDL_Event& event, uint32_t now)
 #ifndef __DJGPP__
     case SDL_WINDOWEVENT:
         if (event.window.event == SDL_WINDOWEVENT_CLOSE) running = false;
+        else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) windowFocused = false;
+        else if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) windowFocused = true;
+        break;
+    case SDL_RENDER_TARGETS_RESET:
+    case SDL_RENDER_DEVICE_RESET:
+        texturesLost = true;
         break;
 #endif
 
@@ -1028,6 +1077,13 @@ static void handleEvent(const SDL_Event& event, uint32_t now)
         ge.repeat = event.key.repeat != 0;
         // Alt+X quits, even with the menu open
         if ((mod & KMOD_ALT) && sc == SDL_SCANCODE_X) { running = false; break; }
+#ifndef __DJGPP__
+        // F11 works everywhere, the game browser and the other dialogs too
+        if (sc == SDL_SCANCODE_F11) {
+            if (!event.key.repeat) toggleFullscreen();
+            break;
+        }
+#endif
         if (gui.active()) gui.handle(ge, now);
         else if (!event.key.repeat) {
             if (ge.ctrl && sc >= 0 && sc < KEY_COUNT) shortcutHeld[sc] = true;
@@ -1174,15 +1230,26 @@ static void mainLoop()
     {
         uint32_t now = SDL_GetTicks();
         SDL_Event event;
-        while (SDL_PollEvent(&event)) handleEvent(event, now);
+#ifndef __DJGPP__
+        // In the background: nothing runs, so sleep until something happens
+        // (the window coming back, a repaint), redrawing a few times a second
+        if (backgroundPaused()) {
+            SDL_WaitEventTimeout(nullptr, 250);
+            now = SDL_GetTicks();
+        }
+#endif
+        bool hadEvent = false;
+        while (SDL_PollEvent(&event)) { handleEvent(event, now); hadEvent = true; }
         if (!running) break;
+        bool halted = paused || backgroundPaused();
+        bool gameRan = false;
 
         // No game: the game browser stays up
         if (!smbEngine && !gui.active()) gui.openGameBrowser();
 
         if (smbEngine) rewindButtons(now);
 
-        if (smbEngine && !gui.active() && !paused)
+        if (smbEngine && !gui.active() && !halted)
         {
             int keyCount = 0;
             const Uint8* sdlKeys = (const Uint8*)SDL_GetKeyboardState(&keyCount);
@@ -1221,6 +1288,7 @@ static void mainLoop()
                     c2.setButtonState(PLAYER_2, (ControllerButton)b, p2[b]);
                 }
                 updateZapper(true);
+                gameRan = true;
                 smbEngine->update();
                 smbEngine->render16(renderBuffer16);
                 rewindHistory.frameDone(*smbEngine, renderBuffer16);
@@ -1230,11 +1298,25 @@ static void mainLoop()
         {
             updateZapper(false);   // menus up or paused: trigger released
         }
-        if (!smbEngine || gui.active() || paused) gui.setFastForwardLabel("");
+        if (!smbEngine || gui.active() || halted) gui.setFastForwardLabel("");
         gui.setZapperMode(smbEngine && smbEngine->isZapperEnabled());
 
-        gui.setPausedLabel(paused && smbEngine && !gui.active());
-        if (gui.visible(now))
+        gui.setPausedLabel(halted && smbEngine && !gui.active());
+
+#ifndef __DJGPP__
+        // The game not running (no game, the menus or a dialog up, paused):
+        // the picture only changes with input, a notice sliding in or a
+        // blinking cursor, so it's drawn again on input or every 50 ms,
+        // not 60 times a second (the GUI is a large layer in full screen)
+        static uint32_t lastDrawn = 0;
+        bool redraw = gameRan || hadEvent || gui.rewinding() || gui.animating(now) ||
+                      now - lastDrawn >= 50;
+        if (redraw) lastDrawn = now;
+#else
+        bool redraw = true;
+#endif
+        if (!redraw) { /* nothing new to show */ }
+        else if (gui.visible(now))
         {
             int y0 = 0, y1 = RENDER_HEIGHT;
 #ifdef __DJGPP__

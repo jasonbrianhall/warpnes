@@ -1,6 +1,7 @@
-# Builds WarpNES for Windows (MSVC, SDL2 from vcpkg) and MS-DOS (DJGPP),
-# makes a Windows installer (MSI), and on every push to main publishes a
-# release with all of it.
+# Builds WarpNES and WarpSNES (the SNES emulator) for Windows (MSVC, SDL2
+# from vcpkg) and MS-DOS (DJGPP), makes a Windows installer (MSI) with both,
+# and on every push to main publishes a release with all of it. Each
+# download holds both programs: the MSI, the portable zip and the DOS zip.
 #
 # Releases are tagged by date (US Eastern): the first of the day is
 # 2026.11.26a, then 2026.11.26b, c, ... (after z: aa, ab, ...).
@@ -102,10 +103,22 @@ jobs:
     - name: Build
       run: cmake --build build-msvc --config Release --parallel
 
+    - name: Configure WarpSNES (CMake, MSVC)
+      run: |
+        cmake -S . -B build-msvc-snes -A x64 -DWARPSNES=ON `
+          -DCMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake `
+          -DVCPKG_TARGET_TRIPLET=${{ env.TRIPLET }} `
+          -DVCPKG_INSTALLED_DIR=C:\vcpkg\installed `
+          -DCMAKE_BUILD_TYPE=Release
+
+    - name: Build WarpSNES
+      run: cmake --build build-msvc-snes --config Release --parallel
+
     - name: Package (portable zip)
       run: |
         New-Item -ItemType Directory -Force -Path dist\WarpNES | Out-Null
         Copy-Item build-msvc\Release\WarpNES.exe dist\WarpNES\
+        Copy-Item build-msvc-snes\Release\WarpSNES.exe dist\WarpNES\
         Copy-Item README.md, LICENSE.md dist\WarpNES\
         Get-ChildItem dist\WarpNES | Format-Table Name, Length
         Compress-Archive -Path dist\WarpNES -DestinationPath WarpNES-Windows-x64-Portable.zip -Force
@@ -184,9 +197,13 @@ jobs:
       run: |
         export PATH="$HOME/djgpp/bin:$PATH"
         make DOCKER=0 -j"$(nproc)" dist
+        make DOCKER=0 -j"$(nproc)" snes-dist
 
     - name: Package
+      # WarpSNES goes in the same folder as WarpNES (WARPSNES.EXE next to
+      # WARPNES.EXE; each keeps its own settings file)
       run: |
+        cp msdos/build/dist/WARPSNES/WARPSNES.EXE msdos/build/dist/WARPNES/
         (cd msdos/build/dist && zip -r -9 "$GITHUB_WORKSPACE/WarpNES-DOS.zip" WARPNES)
         unzip -l WarpNES-DOS.zip
 
@@ -225,9 +242,11 @@ jobs:
           **Commit:** ${{ github.sha }}
 
           ### Downloads
-          - **WarpNES-Windows-x64.msi**: Windows installer (64-bit), with a Start Menu shortcut and a desktop shortcut. Settings and save states go to `%APPDATA%\WarpNES`.
-          - **WarpNES-Windows-x64-Portable.zip**: the same program without installing. Unzip anywhere and run `WarpNES.exe`; settings and saves stay in that folder.
-          - **WarpNES-DOS.zip**: MS-DOS / FreeDOS version (`WARPNES.EXE`, DPMI host built in). Runs in DOSBox too; see `README.TXT`.
+          Each download has both emulators: WarpNES (NES) and WarpSNES (SNES).
+
+          - **WarpNES-Windows-x64.msi**: Windows installer (64-bit), with Start Menu and desktop shortcuts for WarpNES and WarpSNES. Settings and save states go to `%APPDATA%\WarpNES`.
+          - **WarpNES-Windows-x64-Portable.zip**: the same programs without installing. Unzip anywhere and run `WarpNES.exe` or `WarpSNES.exe`; settings and saves stay in that folder.
+          - **WarpNES-DOS.zip**: MS-DOS / FreeDOS versions (`WARPNES.EXE` and `WARPSNES.EXE`, DPMI host built in). Runs in DOSBox too; see `README.TXT`.
 
           ### Silent install
           ```

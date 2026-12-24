@@ -1,4 +1,5 @@
 #include "PPU.hpp"
+#include <algorithm>
 #include <cstring>
 
 void SNESPPU::reset()
@@ -201,6 +202,21 @@ uint16_t SNESPPU::mapEntry(int n, int x, int y) const
     return vramWord(addr);
 }
 
+// planeSpread[b]: bit 7-k of b in bit 0 of byte k (a bit plane byte,
+// leftmost pixel first, spread out one pixel to a byte)
+static const struct PlaneSpread {
+    uint64_t t[256];
+    PlaneSpread()
+    {
+        for (int b = 0; b < 256; b++) {
+            uint64_t v = 0;
+            for (int k = 0; k < 8; k++) if (b & (0x80 >> k)) v |= (uint64_t)1 << (k * 8);
+            t[b] = v;
+        }
+    }
+    uint64_t operator[](int i) const { return t[i]; }
+} planeSpread;
+
 void SNESPPU::renderBG(int n, int bpp, int line, int width, bool hires)
 {
     LayerLine& L = bg[n];
@@ -221,7 +237,87 @@ void SNESPPU::renderBG(int n, int bpp, int line, int width, bool hires)
     if (msize > 1) y = line - ((line - 1) % msize);
     int mx = msize << (hires ? 1 : 0);
 
-    uint32_t cacheKey = 0xFFFFFFFF;
+    const int xmask = hires ? 0x7FF : 0x3FF;
+    // A colour for each pixel value of one tile's palette (no wrap: the
+    // highest index is 127 for 2 and 4 bpp, 255 for 8 bpp)
+    auto colorOf = [&](int pix, int pal) -> uint16_t {
+        if (direct) return directColor(pix, pal);
+        if (bpp == 8) return cgram[pix];
+        return cgram[palBase + (pal << palShift) + pix];
+    };
+    // A tile row's 8 pixels, left to right as stored: each bit plane
+    // spread to one bit of each of 8 bytes, the planes ORed together
+    auto decode = [&](uint16_t addr, uint8_t* out) {
+        uint16_t p01 = vramWord(addr);
+        uint64_t v = planeSpread[p01 & 0xFF] | (planeSpread[p01 >> 8] << 1);
+        if (bpp >= 4) {
+            uint16_t p23 = vramWord(addr + 8);
+            v |= (planeSpread[p23 & 0xFF] << 2) | (planeSpread[p23 >> 8] << 3);
+        }
+        if (bpp == 8) {
+            uint16_t p45 = vramWord(addr + 16), p67 = vramWord(addr + 24);
+            v |= (planeSpread[p45 & 0xFF] << 4) | (planeSpread[p45 >> 8] << 5)
+               | (planeSpread[p67 & 0xFF] << 6) | (planeSpread[p67 >> 8] << 7);
+        }
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        memcpy(out, &v, 8);
+#else
+        for (int b = 0; b < 8; b++) out[b] = (uint8_t)(v >> (b * 8));
+#endif
+    };
+    // The tile row under (X, Y) for map entry e: its address in VRAM
+    auto rowAddr = [&](uint16_t e, int X, int Y) -> uint16_t {
+        int px = X & (tileW - 1), py = Y & (tileH - 1);
+        if (e & 0x4000) px = tileW - 1 - px;
+        if (e & 0x8000) py = tileH - 1 - py;
+        int tile = e & 0x3FF;
+        if (px >= 8) tile += 1;
+        if (py >= 8) tile += 16;
+        tile &= 0x3FF;
+        return (uint16_t)(chrBase + tile * tileWords + (py & 7));
+    };
+
+    if (msize == 1 && !opt) {
+        // The usual case: a run of up to 8 pixels at a time, all from the
+        // same 8 pixels of one tile row (one map entry, one fetch)
+        int Y = (y + vscroll) & 0x3FF;
+        int x = 0;
+        while (x < width) {
+            int X = (x + hscroll) & xmask;
+            int run = 8 - (X & 7);
+            if (run > width - x) run = width - x;
+            uint16_t e = mapEntry(n, X, Y);
+            uint8_t pixels[8];
+            decode(rowAddr(e, X, Y), pixels);
+            if (e & 0x4000) std::reverse(pixels, pixels + 8);
+            int pal = (e >> 10) & 7;
+            uint8_t pri = (uint8_t)(1 + ((e >> 13) & 1));
+            const uint8_t* src = pixels + (X & 7);
+            uint8_t* dpri = L.pri + x;
+            uint16_t* dcol = L.col + x;
+            x += run;
+            if (direct) {
+                for (int k = 0; k < run; k++) {
+                    int pix = src[k];
+                    dpri[k] = pix ? pri : 0;
+                    if (pix) dcol[k] = directColor(pix, pal);
+                }
+            } else {
+                const uint16_t* palp = bpp == 8 ? cgram : cgram + palBase + (pal << palShift);
+                for (int k = 0; k < run; k++) {
+                    int pix = src[k];
+                    dpri[k] = pix ? pri : 0;
+                    if (pix) dcol[k] = palp[pix];
+                }
+            }
+        }
+        return;
+    }
+
+    // Mosaic or offset-per-tile: pixel by pixel, the map entry and the
+    // tile row kept while they stay the same
+    uint32_t cacheKey = 0xFFFFFFFF, mapKey = 0xFFFFFFFF;
+    uint16_t e = 0;
     uint8_t pixels[8] = {};
     int lastCol = -1;
     int hoff = 0, voff = 0;
@@ -252,39 +348,17 @@ void SNESPPU::renderBG(int n, int bpp, int line, int width, bool hires)
                 }
             }
         }
-        int X = (sx + hoff) & 0x3FFF, Y = (y + voff) & 0x3FF;
-        if (hires) X &= 0x7FF; else X &= 0x3FF;
+        int X = (sx + hoff) & xmask, Y = (y + voff) & 0x3FF;
 
-        uint16_t e = mapEntry(n, X, Y);
-        int px = X & (tileW - 1), py = Y & (tileH - 1);
+        uint32_t mk = ((uint32_t)(X >> 3) << 8) | (uint32_t)(Y >> 3);   // same 8x8 cell: same entry
+        if (mk != mapKey) { mapKey = mk; e = mapEntry(n, X, Y); }
+        int px = X & (tileW - 1);
         if (e & 0x4000) px = tileW - 1 - px;
-        if (e & 0x8000) py = tileH - 1 - py;
-        int tile = e & 0x3FF;
-        if (px >= 8) tile += 1;
-        if (py >= 8) tile += 16;
-        tile &= 0x3FF;
-        uint16_t addr = (uint16_t)(chrBase + tile * tileWords + (py & 7));
-        if (addr != cacheKey) {
-            cacheKey = addr;
-            uint16_t p01 = vramWord(addr);
-            uint16_t p23 = bpp >= 4 ? vramWord(addr + 8) : 0;
-            uint16_t p45 = bpp == 8 ? vramWord(addr + 16) : 0;
-            uint16_t p67 = bpp == 8 ? vramWord(addr + 24) : 0;
-            for (int b = 0; b < 8; b++) {
-                int s = 7 - b;
-                int v = ((p01 >> s) & 1) | ((p01 >> (s + 8 - 1)) & 2);
-                if (bpp >= 4) v |= (((p23 >> s) & 1) << 2) | (((p23 >> (s + 8)) & 1) << 3);
-                if (bpp == 8) v |= (((p45 >> s) & 1) << 4) | (((p45 >> (s + 8)) & 1) << 5)
-                                 | (((p67 >> s) & 1) << 6) | (((p67 >> (s + 8)) & 1) << 7);
-                pixels[b] = (uint8_t)v;
-            }
-        }
+        uint16_t addr = rowAddr(e, X, Y);
+        if (addr != cacheKey) { cacheKey = addr; decode(addr, pixels); }
         int pix = pixels[px & 7];
         if (!pix) { L.pri[x] = 0; continue; }
-        int pal = (e >> 10) & 7;
-        if (direct) L.col[x] = directColor(pix, pal);
-        else if (bpp == 8) L.col[x] = cgram[pix];
-        else L.col[x] = cgram[(palBase + (pal << palShift) + pix) & 0xFF];
+        L.col[x] = colorOf(pix, (e >> 10) & 7);
         L.pri[x] = (uint8_t)(1 + ((e >> 13) & 1));
     }
 }
@@ -446,21 +520,22 @@ const Order ORDER_MODE2 = {{{3, 7}, {1, 5}, {0, 0}, {0, 0}}, {2, 4, 6, 8}};
 const Order ORDER_MODE6 = {{{2, 5}, {0, 0}, {0, 0}, {0, 0}}, {1, 3, 4, 6}};
 const Order ORDER_MODE7 = {{{3, 3}, {1, 5}, {0, 0}, {0, 0}}, {2, 4, 6, 7}};
 
+// Colour math on all three 5-bit channels at once (BGR555). The same
+// results as channel by channel: add clamps at 31, subtract at 0, and half
+// halves after (add: the 6-bit sum; subtract: the clamped difference).
 inline uint16_t addColor(uint16_t a, uint16_t b, bool half)
 {
-    int r = (a & 31) + (b & 31), g = ((a >> 5) & 31) + ((b >> 5) & 31), bl = ((a >> 10) & 31) + ((b >> 10) & 31);
-    if (half) { r >>= 1; g >>= 1; bl >>= 1; }
-    else { if (r > 31) r = 31; if (g > 31) g = 31; if (bl > 31) bl = 31; }
-    return (uint16_t)(r | (g << 5) | (bl << 10));
+    if (half) return (uint16_t)((a + b - ((a ^ b) & 0x0421)) >> 1);
+    uint32_t sum = (uint32_t)a + b;
+    uint32_t carry = (sum - ((a ^ b) & 0x0421)) & 0x8420;   // channels that went past 31
+    return (uint16_t)((sum - carry) | (carry - (carry >> 5)));
 }
 inline uint16_t subColor(uint16_t a, uint16_t b, bool half)
 {
-    int r = (a & 31) - (b & 31), g = ((a >> 5) & 31) - ((b >> 5) & 31), bl = ((a >> 10) & 31) - ((b >> 10) & 31);
-    if (r < 0) r = 0;
-    if (g < 0) g = 0;
-    if (bl < 0) bl = 0;
-    if (half) { r >>= 1; g >>= 1; bl >>= 1; }
-    return (uint16_t)(r | (g << 5) | (bl << 10));
+    uint32_t diff = (uint32_t)a - b + 0x8420;
+    uint32_t borrow = (diff - ((a ^ b) & 0x8420)) & 0x8420;  // channels that stayed at 0 or above
+    uint16_t d = (uint16_t)((diff - borrow) & (borrow - (borrow >> 5)));
+    return half ? (uint16_t)((d & 0x7BDE) >> 1) : d;
 }
 inline uint16_t average(uint16_t a, uint16_t b)
 {
@@ -508,39 +583,69 @@ void SNESPPU::renderLine(int line, uint16_t* row)
     bool useSub = (r.cgwsel & 2) != 0;
     bool halfBit = (r.cgadsub & 0x40) != 0, subtract = (r.cgadsub & 0x80) != 0;
 
+    // The layers each screen shows, front to back order looked up once:
+    // the window mask only where that screen's window is on for the layer
+    struct Layer { const uint8_t* pri; const uint16_t* col; const uint8_t* win; uint8_t z[2]; int n; };
+    Layer mainL[4], subL[4];
+    int mainN = 0, subN = 0;
+    for (int n = 0; n < 4; n++) {
+        if (mainOn & (1 << n))
+            mainL[mainN++] = { bg[n].pri, bg[n].col, ((r.tmw >> n) & 1) ? winMask[n] : nullptr,
+                               { ord.bg[n][0], ord.bg[n][1] }, n };
+        if (subOn & (1 << n))
+            subL[subN++] = { bg[n].pri, bg[n].col, ((r.tsw >> n) & 1) ? winMask[n] : nullptr,
+                             { ord.bg[n][0], ord.bg[n][1] }, n };
+    }
+    const uint8_t* mainObjWin = (r.tmw & 0x10) ? winMask[4] : nullptr;
+    const uint8_t* subObjWin = (r.tsw & 0x10) ? winMask[4] : nullptr;
+
     // The front pixel of one screen: colour and layer (5 = backdrop)
-    auto pick = [&](uint8_t on, uint8_t winOn, int bx, int ox, uint16_t& col, int& layer) {
+    auto pick = [&](const Layer* L, int count, bool objOn, const uint8_t* objWin,
+                    int bx, int ox, uint16_t& col, int& layer) {
         int best = 0;
-        for (int n = 0; n < 4; n++) {
-            if (!(on & (1 << n))) continue;
-            uint8_t p = bg[n].pri[bx];
-            if (!p || ((winOn >> n) & 1 && winMask[n][ox])) continue;
-            int z = ord.bg[n][p - 1];
-            if (z > best) { best = z; col = bg[n].col[bx]; layer = n; }
+        for (int k = 0; k < count; k++) {
+            uint8_t p = L[k].pri[bx];
+            if (!p || (L[k].win && L[k].win[ox])) continue;
+            int z = L[k].z[p - 1];
+            if (z > best) { best = z; col = L[k].col[bx]; layer = L[k].n; }
         }
-        if (on & 0x10) {
+        if (objOn) {
             uint8_t p = obj.pri[ox];
-            if (p && !((winOn & 0x10) && winMask[4][ox])) {
+            if (p && !(objWin && objWin[ox])) {
                 int z = ord.obj[p - 1];
                 if (z > best) { best = z; col = obj.col[ox]; layer = 4; }
             }
         }
         return best > 0;
     };
+    // Colour window regions: never, outside, inside, always
     auto region = [](int m, bool inside) { return m == 3 || (m == 1 && !inside) || (m == 2 && inside); };
+    const bool clipIn[2] = { region(clipMode, false), region(clipMode, true) };
+    const bool preventIn[2] = { region(preventMode, false), region(preventMode, true) };
+    // BGR555 to RGB565 at this brightness, a channel at a time
+    uint16_t toR[32], toG[32], toB[32];
+    for (int i = 0; i < 32; i++) {
+        int v = bt[i];
+        toR[i] = (uint16_t)(v << 11); toG[i] = (uint16_t)(((v << 1) | (v >> 4)) << 5); toB[i] = (uint16_t)v;
+    }
+    const bool mainObj = (mainOn & 0x10) != 0, subObj = (subOn & 0x10) != 0;
 
     for (int x = 0; x < 256; x++) {
         int mbx = trueHires ? x * 2 + 1 : x, sbx = trueHires ? x * 2 : x;
         uint16_t mcol = cgram[0], scol = r.fixedColor;
         int mlayer = 5, slayer = 5;
-        pick(mainOn, r.tmw, mbx, x, mcol, mlayer);
-        bool subOpaque = (subOn || hires) && pick(subOn, r.tsw, sbx, x, scol, slayer);
-        if (hires && !subOpaque) scol = cgram[0];   // hi-res: the sub screen shows, backdrop and all
+        pick(mainL, mainN, mainObj, mainObjWin, mbx, x, mcol, mlayer);
 
         bool inWin = winMask[5][x];
-        bool clip = region(clipMode, inWin);
+        bool clip = clipIn[inWin];
         if (clip) mcol = 0;
-        bool math = !region(preventMode, inWin) && ((r.cgadsub >> mlayer) & 1) && (mlayer != 4 || objMath[x]);
+        bool math = !preventIn[inWin] && ((r.cgadsub >> mlayer) & 1) && (mlayer != 4 || objMath[x]);
+        // The sub screen only matters to hi-res and to colour math that adds it
+        bool subOpaque = false;
+        if (hires || (math && useSub)) {
+            subOpaque = pick(subL, subN, subObj, subObjWin, sbx, x, scol, slayer);
+            if (hires && !subOpaque) scol = cgram[0];   // hi-res: the sub screen shows, backdrop and all
+        }
         if (math) {
             uint16_t addend;
             bool half;
@@ -550,8 +655,7 @@ void SNESPPU::renderLine(int line, uint16_t* row)
             mcol = subtract ? subColor(mcol, addend, half) : addColor(mcol, addend, half);
         }
         uint16_t c = hires ? average(mcol, scol) : mcol;
-        int R = bt[c & 31], G = bt[(c >> 5) & 31], B = bt[(c >> 10) & 31];
-        row[x] = (uint16_t)((R << 11) | (((G << 1) | (G >> 4)) << 5) | B);
+        row[x] = (uint16_t)(toR[c & 31] | toG[(c >> 5) & 31] | toB[(c >> 10) & 31]);
     }
 }
 
