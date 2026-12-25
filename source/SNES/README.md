@@ -9,7 +9,7 @@ shared.
     make windows-snes        build/windows-snes/warpsnes-sdl.exe
     make -C msdos snes       msdos/warpsnes.exe
 
-Where it stands: cartridge loading (LoROM/HiROM/ExHiROM, SRAM), the bus and
+Where it stands: cartridge loading (LoROM/HiROM/ExHiROM, SRAM, the DSP-1), the bus and
 memory timing, DMA, the CPU's I/O registers, NMI/IRQ, joypad auto-read, PPU
 registers and VRAM/CGRAM/OAM ports, save states, and the full 65C816: every
 opcode and addressing mode, 8/16-bit M/X, emulation and native mode, decimal
@@ -42,6 +42,15 @@ interlace (both fields draw the same lines), mid-line register changes
 (a line is drawn whole at H = 276, so a write halfway along a line counts
 for all of it).
 
+The DSP-1 math chip (DSP1.cpp; Super Mario Kart, Pilotwings and about a
+dozen others): every command, worked out from what it computes (rotation,
+projection, the mode 7 matrix for each line) rather than by running the
+chip's own program, so results can be off from the real chip in the last
+bit or so. HiROM boards have it at $00-$1F:$6000-$7FFF, LoROM ones at
+$30-$3F:$8000-$FFFF (or $60-$6F:$0000-$7FFF past 1 MB). Cartridges with the
+DSP-2, DSP-3 or DSP-4 (Dungeon Master, SD Gundam GX, Top Gear 3000) or
+another chip still load without it.
+
 Timing (WarpSNES::update, Bus.cpp): each line is 1364 master clocks; the
 H/V timer IRQ fires at HTIME/VTIME, DRAM refresh holds the CPU for 40
 clocks, then the line is drawn and HDMA runs (direct and indirect tables,
@@ -57,7 +66,7 @@ tools/snes-run runs a ROM without the front end: it saves screenshots and
 frame hashes, and can hold buttons (snes-run game.sfc -f 600 -s 600 a.png
 -h -p 300:10:S).
 
-Next: enhancement chips (DSP-1, Super FX, SA-1), interlace, mid-line
+Next: more enhancement chips (DSP-2/3/4, Super FX, SA-1), interlace, mid-line
 raster effects, the Super Scope and mouse.
 
 The CPUs only use their bus's read/write/idle, so a static recompiler

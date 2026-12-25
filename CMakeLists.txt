@@ -57,6 +57,7 @@ set(WARPSNES_SOURCES
     source/SNES/SPCBus.cpp
     source/SNES/SPC700.cpp
     source/SNES/DSP.cpp
+    source/SNES/DSP1.cpp
     source/Configuration.cpp
     source/helper.cpp
     source/SDLMainWindow.cpp

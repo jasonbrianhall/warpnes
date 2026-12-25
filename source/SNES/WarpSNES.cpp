@@ -48,6 +48,7 @@ void WarpSNES::reset()
 {
     ppu.reset();
     apu.reset(cart.pal());
+    cart.resetChip();
     bus.reset();
     cpu.reset();
     frames = 0;
