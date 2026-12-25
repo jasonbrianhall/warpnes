@@ -88,6 +88,13 @@ static bool paused = false;
 static bool pauseInBackgroundOn = true;
 static bool windowFocused = true;
 static bool backgroundPaused() { return pauseInBackgroundOn && !windowFocused; }
+#ifdef WARPSNES
+// Hold L and R together for a second: the rewind menu, as on the Switch
+// ([input] lr_rewind_ms, 0 = off; Input > Hold L+R to Rewind). A shorter
+// press still goes only to the game, and not with Select or Start held as
+// well (many games reset on L+R+Select+Start).
+static int lrRewindMs = 1000;
+#endif
 
 // Zapper (light gun, port 2), aimed with the mouse
 static int volumePercent = 100;          // warpnes.ini [sound] volume, 0-100
@@ -437,6 +444,15 @@ public:
         settings.setInt("general", "fast_forward_speed", v);
         saveSettings();
     }
+#ifdef WARPSNES
+    bool lrRewind() override { return lrRewindMs > 0; }
+    void setLrRewind(bool on) override
+    {
+        lrRewindMs = on ? 1000 : 0;
+        settings.setInt("input", "lr_rewind_ms", lrRewindMs);
+        saveSettings();
+    }
+#endif
     bool autoResume() override { return autoResumeOn; }
     void setAutoResume(bool on) override
     {
@@ -740,6 +756,9 @@ static bool initialize()
     soundMuted = settings.getInt("sound", "mute", 0) != 0;
     autoResumeOn = settings.getInt("general", "auto_resume", 1) != 0;
     pauseInBackgroundOn = settings.getInt("general", "pause_in_background", 1) != 0;
+#ifdef WARPSNES
+    lrRewindMs = std::max(0, std::min(10000, settings.getInt("input", "lr_rewind_ms", 1000)));
+#endif
     ffSpeed = settings.getInt("general", "fast_forward_speed", 3);
     if (ffSpeed != 0 && (ffSpeed < 2 || ffSpeed > 4)) ffSpeed = 3;
     ffJoyButton = settings.getInt("input", "fast_forward_joy", -1);
@@ -1252,6 +1271,27 @@ static void rewindButtons(uint32_t now)
         if (pressed(held, wasHeld, REWIND_MENU) || rewindMenuPressed) host.openRewindMenu();
         else if (pressed(held, wasHeld, REWIND_QUICK) || rewindQuickPressed) host.quickRewind();
     }
+#ifdef WARPSNES
+    // L+R held (either player, pad or keys), without Select or Start
+    static uint32_t lrSince = 0;
+    static bool lrFired = false;   // once per hold: let go before it opens again
+    bool lr = false;
+    for (int p = 0; p < 2; p++)
+        if (held[p][PAD_L] && held[p][PAD_R] && !held[p][2] && !held[p][3]) lr = true;
+    if (!lr) {
+        lrSince = 0;
+        lrFired = false;
+    } else if (lrRewindMs > 0 && !lrFired && !gui.active() && !rewindWaitRelease) {
+        if (!lrSince) lrSince = now | 1;
+        else if (now - lrSince >= (uint32_t)lrRewindMs) {
+            lrFired = true;
+            lrSince = 0;
+            host.openRewindMenu();
+        }
+    } else {
+        lrSince = 0;
+    }
+#endif
     rewindMenuPressed = rewindQuickPressed = false;
     memcpy(wasHeld, held, sizeof(held));
     memcpy(padWas, pad, sizeof(pad));

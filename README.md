@@ -58,6 +58,7 @@ Joystick support is available on the SDL builds. Turbo rates (30 / 15 / 10 / 7.5
 | `\`              | Rewind 5 seconds                                    |
 | L1 (pad)         | Rewind menu                                         |
 | L2 (pad)         | Rewind 5 seconds                                    |
+| L+R held 1 s     | WarpSNES: rewind menu (Input → Hold L+R to Rewind)  |
 | Tab (hold)       | Fast-forward                                        |
 | Ctrl+R           | Reset                                               |
 | Ctrl+P           | Pause                                               |

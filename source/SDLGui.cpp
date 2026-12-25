@@ -1545,7 +1545,7 @@ public:
 #ifdef WARPSNES
             "Ctrl+= -  M Volume up/down, mute",
             "F5-F8       Save state (Shift: load)",
-            "Backspace   Rewind menu",
+            "Backspace   Rewind menu (hold L+R)",
             "\\           Back 5 seconds",
 #else
             "Ctrl+G      Game Genie codes",
@@ -1745,7 +1745,7 @@ enum MenuId {
     M_LOAD = 1, M_EXIT,
     M_RESET, M_PAUSE, M_AUTORESUME, M_BGPAUSE, M_FFSPEED, M_SAVEPICK, M_LOADPICK,
     M_VIDEO, M_SCALE, M_SMOOTH, M_FILTER,
-    M_INPUT1, M_INPUT2, M_ZAPPER,
+    M_INPUT1, M_INPUT2, M_ZAPPER, M_LRREWIND,
     M_VOLUP, M_VOLDOWN, M_MUTE,
     M_GAMEGENIE,
     M_ABOUT
@@ -1784,7 +1784,11 @@ static const std::vector<Menu>& menus()
                      { "Mute", "Ctrl+M", M_MUTE } } },
         { "Input", { { "Player 1...", "", M_INPUT1 }, { "Player 2...", "", M_INPUT2 },
                      { nullptr, nullptr, 0 },
-                     { "Zapper (mouse)", "", M_ZAPPER } } },
+                     { "Zapper (mouse)", "", M_ZAPPER },
+#ifdef WARPSNES
+                     { "Hold L+R to Rewind", "", M_LRREWIND },
+#endif
+                   } },
         { "Help", { { "About / Keys...", "", M_ABOUT } } },
     };
     return m;
@@ -1810,6 +1814,7 @@ static const char* itemKeys(const MenuItem& it, GuiHost& host)
     if (it.id == M_MUTE) return host.muted() ? "On" : "Off";
     if (it.id == M_AUTORESUME) return host.autoResume() ? "On" : "Off";
     if (it.id == M_BGPAUSE) return host.pauseInBackground() ? "On" : "Off";
+    if (it.id == M_LRREWIND) return host.lrRewind() ? "On" : "Off";
     if (it.id == M_FFSPEED) {
         static char ff[16];
         int v = host.fastForwardSpeed();
@@ -2042,6 +2047,11 @@ void Gui::runMenuItem(int menu, int item)
         case M_AUTORESUME:
             // the menu stays open to show it
             host.setAutoResume(!host.autoResume());
+            openMenu = menu;
+            hotItem = item;
+            break;
+        case M_LRREWIND:
+            host.setLrRewind(!host.lrRewind());
             openMenu = menu;
             hotItem = item;
             break;
