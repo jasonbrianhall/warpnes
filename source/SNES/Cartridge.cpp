@@ -3,6 +3,9 @@
 #include <fstream>
 #include <iostream>
 #include <sys/stat.h>
+#ifndef S_ISREG   // MSVC has the mode bits but not the macro
+#define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)
+#endif
 
 // Where offset lands in a ROM that isn't a power of two in size: the part
 // past the largest power of two repeats (e.g. 3 MB = 2 MB + 1 MB mirrored).
