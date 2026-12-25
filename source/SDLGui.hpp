@@ -47,6 +47,9 @@ public:
     virtual void setFastForwardSpeed(int) {}
     virtual bool autoResume() { return false; }
     virtual void setAutoResume(bool) {}
+    // WarpSNES: hold L and R together to open the rewind menu
+    virtual bool lrRewind() { return false; }
+    virtual void setLrRewind(bool) {}
     // Pause the game while the window is in the background (desktop builds)
     virtual bool pauseInBackground() { return false; }
     virtual void setPauseInBackground(bool) {}
