@@ -616,7 +616,8 @@ SNES_CORE_FILES = \
     source/SNES/SPCBus.cpp \
     source/SNES/SPC700.cpp \
     source/SNES/DSP.cpp \
-    source/SNES/DSP1.cpp
+    source/SNES/DSP1.cpp \
+    source/SNES/SDD1.cpp
 
 SNES_SOURCE_FILES = $(SNES_CORE_FILES) \
     source/Configuration.cpp \

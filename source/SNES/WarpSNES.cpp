@@ -73,6 +73,7 @@ void WarpSNES::update()
         bus.beginLine(line, lineStart);
         if (line == 0) { bus.endVBlank(); ppu.frameStart(); }
         if (line == visible + 1) { bus.startVBlank(); ppu.startVBlank(); }
+        if (line == visible) bus.vblankDueAt(lineStart + CLOCKS_PER_LINE);
         if (line == visible + 4) bus.endAutoRead();
 
         struct { int t, kind; } ev[3];

@@ -9,7 +9,7 @@ shared.
     make windows-snes        build/windows-snes/warpsnes-sdl.exe
     make -C msdos snes       msdos/warpsnes.exe
 
-Where it stands: cartridge loading (LoROM/HiROM/ExHiROM, SRAM, the DSP-1), the bus and
+Where it stands: cartridge loading (LoROM/HiROM/ExHiROM, SRAM, the DSP-1, the S-DD1), the bus and
 memory timing, DMA, the CPU's I/O registers, NMI/IRQ, joypad auto-read, PPU
 registers and VRAM/CGRAM/OAM ports, save states, and the full 65C816: every
 opcode and addressing mode, 8/16-bit M/X, emulation and native mode, decimal
@@ -51,11 +51,26 @@ $30-$3F:$8000-$FFFF (or $60-$6F:$0000-$7FFF past 1 MB). Cartridges with the
 DSP-2, DSP-3 or DSP-4 (Dungeon Master, SD Gundam GX, Top Gear 3000) or
 another chip still load without it.
 
+The S-DD1 (SDD1.cpp; Street Fighter Alpha 2 and Star Ocean): the chip
+that decompresses graphics as a DMA reads them. $4800 and $4801 arm DMA
+channels for it; it keeps the source address and size the game writes to
+$43x2-$43x6, and when an armed channel reads that address in $C0-$FF it
+gets the next decompressed byte instead of the ROM byte. Its bank
+registers ($4804-$4807) map 1 MB of ROM each onto $C0-$CF, $D0-$DF,
+$E0-$EF and $F0-$FF; $00-$3F/$80-$BF:$8000-$FFFF are the first 2 MB.
+The decompressor (bit planes, context model, 33 probability states,
+Golomb-coded runs) gives the same bytes as bsnes's on 20 million bytes of
+test streams in every header mode, and Street Fighter Alpha 2 plays.
+
 Timing (WarpSNES::update, Bus.cpp): each line is 1364 master clocks; the
 H/V timer IRQ fires at HTIME/VTIME, DRAM refresh holds the CPU for 40
 clocks, then the line is drawn and HDMA runs (direct and indirect tables,
 all transfer modes). $4212 has the vblank, hblank and auto-read bits,
-$2137 and $4201 latch the real H/V counters.
+$2137 and $4201 latch the real H/V counters. Vblank starts between
+instructions, but a $4210 read by the instruction under way when it's due
+sees the NMI flag (and clears it), and the NMI still comes after it, as on
+the console: Street Fighter Alpha 2 waits for vblank on $4210 with NMI on,
+and would otherwise wait for ever.
 
 Controls: the SNES build's Input menu has the twelve pad buttons on its
 first page (X, Y, L and R as well as the NES ones) and turbo and rewind on
