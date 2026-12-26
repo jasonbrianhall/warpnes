@@ -9,7 +9,7 @@ shared.
     make windows-snes        build/windows-snes/warpsnes-sdl.exe
     make -C msdos snes       msdos/warpsnes.exe
 
-Where it stands: cartridge loading (LoROM/HiROM/ExHiROM, SRAM, the DSP-1, the S-DD1), the bus and
+Where it stands: cartridge loading (LoROM/HiROM/ExHiROM, SRAM, the DSP-1, the S-DD1, the Cx4), the bus and
 memory timing, DMA, the CPU's I/O registers, NMI/IRQ, joypad auto-read, PPU
 registers and VRAM/CGRAM/OAM ports, save states, and the full 65C816: every
 opcode and addressing mode, 8/16-bit M/X, emulation and native mode, decimal
@@ -61,6 +61,16 @@ $E0-$EF and $F0-$FF; $00-$3F/$80-$BF:$8000-$FFFF are the first 2 MB.
 The decompressor (bit planes, context model, 33 probability states,
 Golomb-coded runs) gives the same bytes as bsnes's on 20 million bytes of
 test streams in every header mode, and Street Fighter Alpha 2 plays.
+
+The Cx4 (Cx4.cpp; Mega Man X2 and X3): Capcom's chip that builds the
+sprite table from object lists, turns and scales sprites, draws the
+wireframes and does the trigonometry. Like the DSP-1 it is done from what
+each command computes, so neither the chip's program nor its data ROM is
+needed. It sits at $00-$3F/$80-$BF:$6000-$7FFF: 3 KB of RAM at $6000, a copy
+from ROM started by $7F47, a command run by $7F4F (page in $7F4D), and its
+parameters and results from $7F80. The commands give the same results as
+snes9x's version on 50,000 random cases each, apart from the 3D turns, which
+can be a unit off where snes9x's shorter pi rounds the other way.
 
 Timing (WarpSNES::update, Bus.cpp): each line is 1364 master clocks; the
 H/V timer IRQ fires at HTIME/VTIME, DRAM refresh holds the CPU for 40
