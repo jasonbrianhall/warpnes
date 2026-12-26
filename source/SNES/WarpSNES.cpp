@@ -87,11 +87,13 @@ void WarpSNES::update()
 
         if (line == 0) {
             while (bus.clock < lineStart + 12) cpu.step();
+            bus.syncChip();
             bus.hdmaInit();
         }
         for (int i = 0; i < n; i++) {
             uint64_t t = lineStart + ev[i].t;
             while (bus.clock < t) cpu.step();
+            bus.syncChip();               // (the Super FX: its IRQ)
             switch (ev[i].kind) {
             case EV_IRQ: bus.raiseTimerIRQ(); break;
             case EV_REFRESH: bus.idleClocks(40); break;
@@ -104,6 +106,7 @@ void WarpSNES::update()
         }
         lineStart += CLOCKS_PER_LINE;
         while (bus.clock < lineStart) cpu.step();
+        bus.syncChip();
     }
     apu.endFrame(bus.clock);
     frames++;

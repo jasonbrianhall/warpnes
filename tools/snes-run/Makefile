@@ -5,7 +5,7 @@ CXXFLAGS ?= -O2 -std=c++17 -Wall -Wextra
 CORE = ../../source/SNES
 SRC = main.cpp $(CORE)/WarpSNES.cpp $(CORE)/Cartridge.cpp $(CORE)/Bus.cpp \
       $(CORE)/CPU65816.cpp $(CORE)/PPU.cpp $(CORE)/APU.cpp $(CORE)/SPCBus.cpp \
-      $(CORE)/SPC700.cpp $(CORE)/DSP.cpp $(CORE)/DSP1.cpp $(CORE)/SDD1.cpp $(CORE)/Cx4.cpp
+      $(CORE)/SPC700.cpp $(CORE)/DSP.cpp $(CORE)/DSP1.cpp $(CORE)/SDD1.cpp $(CORE)/Cx4.cpp $(CORE)/SuperFX.cpp
 
 snes-run: $(SRC) $(wildcard $(CORE)/*.hpp)
 	$(CXX) $(CXXFLAGS) -o $@ $(SRC) -lpthread

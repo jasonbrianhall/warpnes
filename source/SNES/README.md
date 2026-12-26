@@ -9,7 +9,7 @@ shared.
     make windows-snes        build/windows-snes/warpsnes-sdl.exe
     make -C msdos snes       msdos/warpsnes.exe
 
-Where it stands: cartridge loading (LoROM/HiROM/ExHiROM, SRAM, the DSP-1, the S-DD1, the Cx4), the bus and
+Where it stands: cartridge loading (LoROM/HiROM/ExHiROM, SRAM, the DSP-1, the S-DD1, the Cx4, the Super FX), the bus and
 memory timing, DMA, the CPU's I/O registers, NMI/IRQ, joypad auto-read, PPU
 registers and VRAM/CGRAM/OAM ports, save states, and the full 65C816: every
 opcode and addressing mode, 8/16-bit M/X, emulation and native mode, decimal
@@ -72,6 +72,26 @@ parameters and results from $7F80. The commands give the same results as
 snes9x's version on 50,000 random cases each, apart from the 3D turns, which
 can be a unit off where snes9x's shorter pi rounds the other way.
 
+The Super FX (SuperFX.cpp; Star Fox, Stunt Race FX, Yoshi's Island,
+Doom, Vortex, Dirt Trax FX, Winter Gold): the chip's own RISC CPU, run
+instruction by instruction from the game's ROM or its RAM, with the
+instruction cache, the ROM and RAM buffers, PLOT/RPIX's pixel caches and
+roughly the right clocks for each, following ares's GSU (ISC licence, noted
+in the file). It runs behind the console and catches up whenever the
+console touches the cartridge and at each frame-loop event. Registers at
+$3000-$34FF; ROM at $00-$3F:$8000-$FFFF and $40-$5F in 64 KB banks; RAM at
+$70-$71 (its first 8 KB also at $6000-$7FFF), its size from the extended
+header or 32 KB, saved when the board has a battery. While it runs, the
+console reads its interrupt vectors from a fixed table (into work RAM) and
+open bus from its RAM, and its STOP raises the console's IRQ unless CFGR
+masks it. Star Fox plays a Corneria run and Yoshi's Island its first level;
+the RAM Yoshi's Island's chip draws into matches snes9x's byte for byte.
+
+HDMA: every channel starts the frame not ended, as on the console, so one
+the game turns on partway down the screen runs from the table address and
+line counter it has. Yoshi's Island turns its HDMA on at line 12 (its title
+and the intro's text needed it).
+
 Timing (WarpSNES::update, Bus.cpp): each line is 1364 master clocks; the
 H/V timer IRQ fires at HTIME/VTIME, DRAM refresh holds the CPU for 40
 clocks, then the line is drawn and HDMA runs (direct and indirect tables,
@@ -91,7 +111,7 @@ tools/snes-run runs a ROM without the front end: it saves screenshots and
 frame hashes, and can hold buttons (snes-run game.sfc -f 600 -s 600 a.png
 -h -p 300:10:S).
 
-Next: more enhancement chips (DSP-2/3/4, Super FX, SA-1), interlace, mid-line
+Next: more enhancement chips (DSP-2/3/4, SA-1), interlace, mid-line
 raster effects, the Super Scope and mouse.
 
 The CPUs only use their bus's read/write/idle, so a static recompiler

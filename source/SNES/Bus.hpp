@@ -38,6 +38,11 @@ public:
     // Set by the frame loop; the CPU takes them between instructions
     bool nmiPending = false;
     bool irqLine = false;
+    // The cartridge chip's IRQ (the Super FX's), and running the chip up
+    // to now: before anything of the cartridge's is read or written, and
+    // at each frame-loop event
+    bool chipIRQ = false;
+    void syncChip();
 
     // Frame loop events. beginLine first on every line (the bus then knows
     // the H and V counters); hdmaInit at the top of the frame (line 0) and
