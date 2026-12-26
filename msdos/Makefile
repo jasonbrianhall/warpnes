@@ -356,6 +356,7 @@ GAME_SRCS = \
   SNES/SDD1.cpp \
   SNES/Cx4.cpp \
   SNES/SuperFX.cpp \
+  SNES/SA1.cpp \
   Configuration.cpp \
   helper.cpp \
   Emulation/ControllerSDL.cpp \

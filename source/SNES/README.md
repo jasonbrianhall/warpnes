@@ -9,7 +9,7 @@ shared.
     make windows-snes        build/windows-snes/warpsnes-sdl.exe
     make -C msdos snes       msdos/warpsnes.exe
 
-Where it stands: cartridge loading (LoROM/HiROM/ExHiROM, SRAM, the DSP-1, the S-DD1, the Cx4, the Super FX), the bus and
+Where it stands: cartridge loading (LoROM/HiROM/ExHiROM, SRAM, the DSP-1, the S-DD1, the Cx4, the Super FX, the SA-1), the bus and
 memory timing, DMA, the CPU's I/O registers, NMI/IRQ, joypad auto-read, PPU
 registers and VRAM/CGRAM/OAM ports, save states, and the full 65C816: every
 opcode and addressing mode, 8/16-bit M/X, emulation and native mode, decimal
@@ -86,6 +86,23 @@ console reads its interrupt vectors from a fixed table (into work RAM) and
 open bus from its RAM, and its STOP raises the console's IRQ unless CFGR
 masks it. Star Fox plays a Corneria run and Yoshi's Island its first level;
 the RAM Yoshi's Island's chip draws into matches snes9x's byte for byte.
+
+The SA-1 (SA1.cpp; Super Mario RPG, Kirby Super Star, Kirby's Dream
+Land 3, ...): a second 65C816 at 10.74 MHz, the same CPU65816 code on its
+own bus (CPU65816T is a template on the bus). Its 2 KB I-RAM, the battery
+RAM it shares with the console (BW-RAM, with its bitmap view), the Super MMC
+ROM bank switcher, the multiplier/divider and sum of products, the
+bit-stream reader, the H/V timer, its DMA and both kinds of character
+conversion, and the interrupts both ways, including the console's NMI and
+IRQ vectors it can replace, follow ares's sfc/coprocessor/sa1 (ISC licence,
+noted in the file). It runs behind the console like the Super FX, catching up
+when the console touches its registers, I-RAM, BW-RAM or ROM data (not its
+opcode fetches) and at each frame-loop event; a cycle is 2 master clocks,
+BW-RAM 4, and the waits when both chips want the same memory are left out.
+Registers at $2200-$23FF, I-RAM at $3000-$37FF, BW-RAM at $6000-$7FFF and
+$40-$4F, ROM at $00-$3F/$80-$BF:$8000-$FFFF and $C0-$FF. Super Mario RPG
+plays its intro, its demo, and a new game into Bowser's Keep and the first
+battle.
 
 HDMA: every channel starts the frame not ended, as on the console, so one
 the game turns on partway down the screen runs from the table address and

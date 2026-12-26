@@ -61,6 +61,7 @@ set(WARPSNES_SOURCES
     source/SNES/SDD1.cpp
     source/SNES/Cx4.cpp
     source/SNES/SuperFX.cpp
+    source/SNES/SA1.cpp
     source/Configuration.cpp
     source/helper.cpp
     source/SDLMainWindow.cpp
