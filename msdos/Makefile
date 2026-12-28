@@ -352,6 +352,15 @@ GAME_SRCS = \
   SNES/SPCBus.cpp \
   SNES/SPC700.cpp \
   SNES/DSP.cpp \
+  SNES/DSP1.cpp \
+  SNES/SDD1.cpp \
+  SNES/Cx4.cpp \
+  SNES/SuperFX.cpp \
+  SNES/SA1.cpp \
+  SNES/NECDSP.cpp \
+  SNES/SPC7110.cpp \
+  SNES/OBC1.cpp \
+  SNES/SRTC.cpp \
   Configuration.cpp \
   helper.cpp \
   Emulation/ControllerSDL.cpp \

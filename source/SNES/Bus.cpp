@@ -5,10 +5,11 @@ void SNESBus::reset()
 {
     memset(wram, 0x55, sizeof wram);
     clock = 0;
-    nmiPending = irqLine = false;
+    nmiPending = irqLine = chipIRQ = false;
     mdr = 0; wramAddr = 0;
     nmitimen = 0; wrio = 0xFF; memsel = 0; hdmaen = 0;
     nmiFlag = timeUp = vblank = autoReadBusy = false;
+    vblankClock = ~(uint64_t)0; nmiReadEarly = false;
     memset(joy, 0, sizeof joy);
     for (auto& d : dma) d = DMAChannel();
     vcounter = 0; lineStartClock = 0;
@@ -30,6 +31,17 @@ int SNESBus::speed(uint32_t addr) const
     return (bank & 0x80) && (memsel & 1) ? 6 : 8;    // FastROM in $80-$BF
 }
 
+void SNESBus::syncChip()
+{
+    if (!cart.chipRuns()) return;
+    cart.chipRun(clock);
+    bool i = cart.chipIRQ();
+    if (i != chipIRQ) {
+        chipIRQ = i;
+        irqLine = timeUp || chipIRQ;
+    }
+}
+
 uint8_t SNESBus::read(uint32_t addr)
 {
     addr &= 0xFFFFFF;
@@ -42,8 +54,27 @@ uint8_t SNESBus::read(uint32_t addr)
         if (a < 0x2000) return mdr = wram[a];
         if (a >= 0x2100 && a < 0x2200) return mdr = readB((uint8_t)a);
         if (a >= 0x4000 && a < 0x4400) return mdr = readIO(a);
+        if (a >= 0x4800 && a < 0x4810 && cart.chip() == SNESCartridge::SDD1) return mdr = cart.chipIORead(a, mdr);
+        if (a >= 0x3000 && a < 0x3500 && cart.chip() == SNESCartridge::SUPERFX) {
+            syncChip();
+            mdr = cart.fxIORead(a);
+            syncChip();                      // ($3031 clears its IRQ)
+            return mdr;
+        }
+        if (cart.chip() == SNESCartridge::SA1) {
+            if (a >= 0x2200 && a < 0x2400) { syncChip(); return mdr = cart.sa1IORead(a, mdr); }
+            if (a >= 0x3000 && a < 0x3800) { syncChip(); return mdr = cart.sa1IRAMRead(a); }
+        }
+        if (cart.sysIO()) {                          // (the SPC7110's and the S-RTC's registers)
+            uint8_t v;
+            syncChip();
+            if (cart.sysRead(a, v)) return mdr = v;
+        }
         if (a < 0x6000) return mdr;                  // unmapped: open bus
     }
+    // (SA-1: not on the interpreter's opcode fetches, which translated code
+    // doesn't make, so both see the SA-1 at the same times)
+    if (!cpuFetch || cart.chip() != SNESCartridge::SA1) syncChip();
     bool mapped;
     uint8_t v = cart.read(addr, mapped);
     return mapped ? (mdr = v) : mdr;
@@ -62,8 +93,24 @@ void SNESBus::write(uint32_t addr, uint8_t v)
         if (a < 0x2000) { wram[a] = v; return; }
         if (a >= 0x2100 && a < 0x2200) { writeB((uint8_t)a, v); return; }
         if (a >= 0x4000 && a < 0x4400) { writeIO(a, v); return; }
+        if (a >= 0x4800 && a < 0x4810 && cart.chip() == SNESCartridge::SDD1) { cart.chipIOWrite(a, v); return; }
+        if (a >= 0x3000 && a < 0x3500 && cart.chip() == SNESCartridge::SUPERFX) {
+            syncChip();
+            cart.fxIOWrite(a, v);
+            syncChip();
+            return;
+        }
+        if (cart.chip() == SNESCartridge::SA1) {
+            if (a >= 0x2200 && a < 0x2400) { syncChip(); cart.sa1IOWrite(a, v); syncChip(); return; }
+            if (a >= 0x3000 && a < 0x3800) { syncChip(); cart.sa1IRAMWrite(a, v); return; }
+        }
+        if (cart.sysIO()) {
+            syncChip();
+            if (cart.sysWrite(a, v)) return;
+        }
         if (a < 0x6000) return;
     }
+    syncChip();
     cart.write(addr, v);
 }
 
@@ -81,7 +128,10 @@ uint8_t SNESBus::readB(uint8_t reg)
 
 void SNESBus::writeB(uint8_t reg, uint8_t v)
 {
-    if (reg < 0x40) ppu.write(0x2100 | reg, v);
+    if (reg < 0x40) {
+        if (reg < 0x34 && ppu.drawing()) ppu.catchUp(hcounter());   // (a change in the middle of a line)
+        ppu.write(0x2100 | reg, v);
+    }
     else if (reg < 0x80) apu.cpuWrite(reg & 3, v, clock);
     else if (reg == 0x80) { wram[wramAddr] = v; wramAddr = (wramAddr + 1) & 0x1FFFF; }
     else if (reg == 0x81) wramAddr = (wramAddr & 0x1FF00) | v;
@@ -112,8 +162,14 @@ uint8_t SNESBus::readIO(uint16_t a)
         return mdr;
     }
     switch (a) {
-    case 0x4210: { uint8_t v = (mdr & 0x70) | (nmiFlag ? 0x80 : 0) | 0x02; nmiFlag = false; return v; }
-    case 0x4211: { uint8_t v = (mdr & 0x7F) | (timeUp ? 0x80 : 0); timeUp = false; irqLine = false; return v; }
+    case 0x4210: {
+        bool flag = nmiFlag;
+        if (!vblank && !nmiReadEarly && clock >= vblankClock) { flag = true; nmiReadEarly = true; }
+        uint8_t v = (mdr & 0x70) | (flag ? 0x80 : 0) | 0x02;
+        nmiFlag = false;
+        return v;
+    }
+    case 0x4211: { uint8_t v = (mdr & 0x7F) | (timeUp ? 0x80 : 0); timeUp = false; irqLine = chipIRQ; return v; }
     case 0x4212: {
         int h = hcounter();
         bool hblank = h < 1 || h >= 274;
@@ -136,6 +192,7 @@ void SNESBus::writeIO(uint16_t a, uint8_t v)
 {
     if (a == 0x4016) { pad1.strobe(v & 1); pad2.strobe(v & 1); return; }
     if (a >= 0x4300) {
+        cart.dmaRegWrite(a, v);                      // (the S-DD1 watches these)
         DMAChannel& d = dma[(a >> 4) & 7];
         switch (a & 0x0F) {
         case 0x0: d.ctrl = v; break;
@@ -158,7 +215,7 @@ void SNESBus::writeIO(uint16_t a, uint8_t v)
         // Turning NMI on during vblank with the flag still set fires it
         if (!(nmitimen & 0x80) && (v & 0x80) && nmiFlag) nmiPending = true;
         nmitimen = v;
-        if (!(v & 0x30)) { irqLine = false; timeUp = false; }
+        if (!(v & 0x30)) { timeUp = false; irqLine = chipIRQ; }
         break;
     case 0x4201:
         if ((wrio & 0x80) && !(v & 0x80)) ppu.latchCounters(hcounter(), vcounter);
@@ -216,11 +273,15 @@ void SNESBus::runDMA(uint8_t channels)
 void SNESBus::startVBlank()
 {
     vblank = true;
-    nmiFlag = true;
+    nmiFlag = !nmiReadEarly;             // (already read: see vblankDueAt)
+    nmiReadEarly = false;
+    vblankClock = ~(uint64_t)0;
     if (nmitimen & 0x80) nmiPending = true;
     if (nmitimen & 0x01) {   // joypad auto-read: about 3 lines, $4212 bit 0 meanwhile
         joy[0] = pad1.bits();
         joy[1] = pad2.bits();
+        pad1.autoRead();
+        pad2.autoRead();
         joy[2] = joy[3] = 0;
         autoReadBusy = true;
     }
@@ -266,15 +327,20 @@ void SNESBus::hdmaLoadLine(DMAChannel& d)
 
 void SNESBus::hdmaInit()
 {
-    bool any = false;
+    // Every channel starts the frame not ended (and with nothing to
+    // transfer until a table line says so), so one the game turns on partway
+    // down the screen runs from there, with the table address and line
+    // counter it has ($43x8-$43xA). Yoshi's Island turns its HDMA on at line
+    // 12, with a line counter of 1 and the address at its table. With any
+    // channel on now, all of them transfer on their first line, and the ones
+    // on load their table. (As ares does.)
+    bool any = hdmaen != 0;
     for (int c = 0; c < 8; c++) {
         DMAChannel& d = dma[c];
-        d.hdmaActive = false;
-        d.hdmaDoTransfer = false;
-        if (!(hdmaen & (1 << c))) continue;
-        any = true;
-        d.hdmaAddr = d.aAddr;
         d.hdmaActive = true;
+        d.hdmaDoTransfer = any;
+        if (!(hdmaen & (1 << c))) continue;
+        d.hdmaAddr = d.aAddr;
         hdmaLoadLine(d);
     }
     if (any) clock += 18;
@@ -316,4 +382,5 @@ void SNESBus::serialize(StateIO& s)
     s.bytes(joy, sizeof joy);
     s.bytes(dma, sizeof dma);
     s.pod(vcounter); s.pod(lineStartClock);
+    if (s.loading()) chipIRQ = cart.chipIRQ();
 }

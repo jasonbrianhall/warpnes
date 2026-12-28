@@ -57,6 +57,15 @@ set(WARPSNES_SOURCES
     source/SNES/SPCBus.cpp
     source/SNES/SPC700.cpp
     source/SNES/DSP.cpp
+    source/SNES/DSP1.cpp
+    source/SNES/SDD1.cpp
+    source/SNES/Cx4.cpp
+    source/SNES/SuperFX.cpp
+    source/SNES/SA1.cpp
+    source/SNES/NECDSP.cpp
+    source/SNES/SPC7110.cpp
+    source/SNES/OBC1.cpp
+    source/SNES/SRTC.cpp
     source/Configuration.cpp
     source/helper.cpp
     source/SDLMainWindow.cpp

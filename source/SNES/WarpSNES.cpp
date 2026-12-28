@@ -26,6 +26,9 @@ WarpSNES::~WarpSNES()
 bool WarpSNES::loadROM(const std::string& filename)
 {
     unloadROM();
+    // (the NEC chips' programs can be in the settings folder too)
+    std::vector<std::string>& fw = SNESCartridge::firmwareDirs();
+    if (!userDataDir().empty() && (fw.empty() || fw.back() != userDataDir())) fw.push_back(userDataDir());
     if (!cart.load(filename)) return false;
     size_t slash = filename.find_last_of("/\\");
     size_t start = slash == std::string::npos ? 0 : slash + 1;
@@ -48,6 +51,7 @@ void WarpSNES::reset()
 {
     ppu.reset();
     apu.reset(cart.pal());
+    cart.resetChip();
     bus.reset();
     cpu.reset();
     frames = 0;
@@ -70,8 +74,10 @@ void WarpSNES::update()
     uint64_t lineStart = bus.clock;
     for (int line = 0; line < lines; line++) {
         bus.beginLine(line, lineStart);
+        ppu.beginLine(line, line >= 1 && line <= visible && top + line - 1 < SCREEN_H ? &frame[(top + line - 1) * SCREEN_W] : nullptr);
         if (line == 0) { bus.endVBlank(); ppu.frameStart(); }
         if (line == visible + 1) { bus.startVBlank(); ppu.startVBlank(); }
+        if (line == visible) bus.vblankDueAt(lineStart + CLOCKS_PER_LINE);
         if (line == visible + 4) bus.endAutoRead();
 
         struct { int t, kind; } ev[3];
@@ -85,11 +91,13 @@ void WarpSNES::update()
 
         if (line == 0) {
             while (bus.clock < lineStart + 12) cpu.step();
+            bus.syncChip();
             bus.hdmaInit();
         }
         for (int i = 0; i < n; i++) {
             uint64_t t = lineStart + ev[i].t;
             while (bus.clock < t) cpu.step();
+            bus.syncChip();               // (the Super FX: its IRQ)
             switch (ev[i].kind) {
             case EV_IRQ: bus.raiseTimerIRQ(); break;
             case EV_REFRESH: bus.idleClocks(40); break;
@@ -102,6 +110,7 @@ void WarpSNES::update()
         }
         lineStart += CLOCKS_PER_LINE;
         while (bus.clock < lineStart) cpu.step();
+        bus.syncChip();
     }
     apu.endFrame(bus.clock);
     frames++;
@@ -141,7 +150,7 @@ void WarpSNES::saveSRAM()
 // ---------------------------------------------------------------- save states
 
 static const char STATE_MAGIC[4] = { 'W', 'S', 'N', 'S' };
-static const uint32_t STATE_VERSION = 3;   // 2: the SPC700 and DSP; 3: the PPU, HDMA
+static const uint32_t STATE_VERSION = 4;   // 2: the SPC700 and DSP; 3: the PPU, HDMA; 4: the interlace field
 
 bool WarpSNES::serialize(StateIO& s)
 {
