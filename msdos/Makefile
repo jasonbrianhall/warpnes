@@ -361,6 +361,7 @@ GAME_SRCS = \
   SNES/SPC7110.cpp \
   SNES/OBC1.cpp \
   SNES/SRTC.cpp \
+  SNES/SnesStats.cpp \
   Configuration.cpp \
   helper.cpp \
   Emulation/ControllerSDL.cpp \

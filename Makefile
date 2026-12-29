@@ -624,7 +624,8 @@ SNES_CORE_FILES = \
     source/SNES/NECDSP.cpp \
     source/SNES/SPC7110.cpp \
     source/SNES/OBC1.cpp \
-    source/SNES/SRTC.cpp
+    source/SNES/SRTC.cpp \
+    source/SNES/SnesStats.cpp
 
 SNES_SOURCE_FILES = $(SNES_CORE_FILES) \
     source/Configuration.cpp \

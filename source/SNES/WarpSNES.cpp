@@ -7,6 +7,7 @@
 #include <sstream>
 #include "StateIO.hpp"
 #include "../UserData.hpp"
+#include "SnesStats.hpp"
 
 // NTSC: 262 lines of 1364 master clocks (21.477 MHz), ~60.1 frames a second
 static const int CLOCKS_PER_LINE = 1364;
@@ -61,6 +62,13 @@ void WarpSNES::reset()
 void WarpSNES::update()
 {
     if (!cart.loaded()) return;
+    SnesStats::Scope stats(SnesStats::CPU);   // (the game's code, unless a part says otherwise)
+    runFrame();
+    SnesStats::frameDone();
+}
+
+SNES_STATS_NOINLINE void WarpSNES::runFrame()
+{
     int lines = cart.pal() ? LINES_PAL : LINES_NTSC;
     int visible = ppu.overscan() ? SNESPPU::LINES_OVERSCAN : SNESPPU::LINES;
     int top = (SCREEN_H - visible) / 2;   // 8 with 224 lines, 0 with 239

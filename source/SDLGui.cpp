@@ -1560,8 +1560,13 @@ public:
             "F11         Full screen",
 #endif
             "F12         Screenshot (PNG)",
+#ifdef WARPSNES
+            "F10         Statistics",
+#endif
             "Controls: Input menu",
+#ifndef WARPSNES   // (no light gun on the SNES yet; F10 took its line)
             "Zapper: mouse (Input > Zapper)",
+#endif
         };
         int ly = y + 16;
         for (const char* l : lines) { text(x + 8, ly, l, C_TEXT); ly += LINE_H; }
@@ -1750,6 +1755,7 @@ enum MenuId {
     M_INPUT1, M_INPUT2, M_INPUT3, M_INPUT4, M_ZAPPER, M_FOURSCORE, M_LRREWIND,
     M_VOLUP, M_VOLDOWN, M_MUTE,
     M_GAMEGENIE,
+    M_STATS,
     M_ABOUT
 };
 
@@ -1802,7 +1808,13 @@ static const std::vector<Menu>& menus()
                      { "Hold L+R to Rewind", "", M_LRREWIND },
 #endif
                    } },
+#ifdef WARPSNES
+        { "Help", { { "About / Keys...", "", M_ABOUT },
+                    { nullptr, nullptr, 0 },
+                    { "Statistics (F10)", "", M_STATS } } },
+#else
         { "Help", { { "About / Keys...", "", M_ABOUT } } },
+#endif
     };
     return m;
 }
@@ -1832,6 +1844,7 @@ static const char* itemKeys(const MenuItem& it, GuiHost& host)
         int v = host.slowMotion();
         return v == 2 ? "1/2" : v == 4 ? "1/4" : "Off";
     }
+    if (it.id == M_STATS) return host.statsShown() > 0 ? "On" : "Off";
     if (it.id == M_FFSPEED) {
         static char ff[16];
         int v = host.fastForwardSpeed();
@@ -1922,6 +1935,7 @@ void Gui::showMessage(const std::string& title, const std::string& text)
 bool Gui::visible(uint32_t now) const
 {
     return barOpen || dialog || pendingMessage || pausedLabel || !ffLabel.empty() || !slowLabel.empty() || toastShowing(now) ||
+           !statsLines.empty() ||
            (mouseSeen && now - lastMouseMove < 2500);
 }
 
@@ -2080,6 +2094,11 @@ void Gui::runMenuItem(int menu, int item)
         case M_AUTORESUME:
             // the menu stays open to show it
             host.setAutoResume(!host.autoResume());
+            openMenu = menu;
+            hotItem = item;
+            break;
+        case M_STATS:
+            host.toggleStats();
             openMenu = menu;
             hotItem = item;
             break;
@@ -2318,6 +2337,21 @@ void Gui::draw(uint16_t* pixels, int w, int h, int y0, int y1, uint32_t now, int
             hline(bx + 4, by + 2 + r, len, C_WHITE);
         }
         text(bx + 11, by + 2, slowLabel, C_WHITE);
+    }
+
+    // Statistics: top left, under the menu bar when it shows
+    if (!statsLines.empty() && !barOpen && !dialog) {
+        int sw = 0;
+        for (const std::string& l : statsLines) sw = std::max(sw, textWidth(l));
+        int sx = 4, sy = top + 4 + (recentMouse ? BAR_H : 0);
+        int sh = (int)statsLines.size() * LINE_H + 4;
+        if (sy + sh > bottom) sh = bottom - sy;
+        fill(sx, sy, sw + 6, sh, C_DARK);
+        for (size_t i = 0; i < statsLines.size(); i++) {
+            int ly = sy + 2 + (int)i * LINE_H;
+            if (ly + LINE_H > sy + sh) break;
+            text(sx + 3, ly, statsLines[i], i == 0 ? rgb(255, 255, 96) : C_WHITE);
+        }
     }
 
     if (toastShowing(now)) drawToast(now);

@@ -66,6 +66,7 @@ set(WARPSNES_SOURCES
     source/SNES/SPC7110.cpp
     source/SNES/OBC1.cpp
     source/SNES/SRTC.cpp
+    source/SNES/SnesStats.cpp
     source/Configuration.cpp
     source/helper.cpp
     source/SDLMainWindow.cpp

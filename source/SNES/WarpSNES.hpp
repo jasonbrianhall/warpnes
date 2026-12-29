@@ -77,6 +77,7 @@ private:
     std::vector<uint16_t> frame;         // SCREEN_W x SCREEN_H
     uint64_t frames = 0;
 
+    void runFrame();                     // update(): the frame itself
     std::string sramPath() const;
     void loadSRAM();
     void saveSRAM();

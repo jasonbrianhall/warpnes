@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 class InputConfig;
 
@@ -66,6 +67,11 @@ public:
     virtual long long stateSavedAt(int) { return 0; }
     virtual const uint16_t* stateThumb(int) { return nullptr; }
     virtual void useStateSlot(int slot, bool save) { if (save) saveState(slot); else loadState(slot); }
+
+    // Performance statistics on the screen (WarpSNES; F10): on or off, or -1
+    // where the build has none
+    virtual int statsShown() { return -1; }
+    virtual void toggleStats() {}
 
     virtual void quit() = 0;
 
@@ -166,6 +172,9 @@ public:
     void setFastForwardLabel(const std::string& s) { ffLabel = s; }
     // Slow motion on: its speed ("1/2", "1/4"), empty when it's off
     void setSlowMotionLabel(const std::string& s) { slowLabel = s; }
+    // Performance statistics, a few lines in the top left corner while the
+    // menus are closed (none: not shown)
+    void setStatsLines(const std::vector<std::string>& lines) { statsLines = lines; }
 
     // Short on-screen notice for save/load state ("State 1 saved"), shown
     // for a couple of seconds with an icon and a shrinking time bar
@@ -197,6 +206,7 @@ private:
     bool mouseSeen = false;
     bool pausedLabel = false;
     std::string ffLabel, slowLabel;
+    std::vector<std::string> statsLines;
     bool zapperMode = false;
     std::string toastText;
     ToastKind toastKind = TOAST_SAVE;

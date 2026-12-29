@@ -28,6 +28,9 @@
 #include "UserData.hpp"
 
 #include "Core.hpp"   // WarpNES, or WarpSNES in the SNES build
+#ifdef WARPSNES
+#include "SNES/SnesStats.hpp"
+#endif
 #include "Emulation/ControllerSDL.hpp"
 #include "Configuration.hpp"
 #include "Volume.hpp"
@@ -108,6 +111,11 @@ static bool backgroundPaused() { return pauseInBackgroundOn && !windowFocused; }
 // press still goes only to the game, and not with Select or Start held as
 // well (many games reset on L+R+Select+Start).
 static int lrRewindMs = 1000;
+// Performance statistics (F10, Help > Statistics): off at every start; on,
+// a few lines in the corner, new each second, and the same numbers added to
+// snesstat.txt in the settings folder
+static bool statsOn = false;
+static void toggleStats();
 #endif
 
 // Zapper (light gun, port 2), aimed with the mouse
@@ -578,6 +586,8 @@ public:
     int slowMotion() override { return slowFactor; }
     void cycleSlowMotion() override { ::cycleSlowMotion(); }
 #ifdef WARPSNES
+    int statsShown() override { return statsOn ? 1 : 0; }
+    void toggleStats() override { ::toggleStats(); }
     bool lrRewind() override { return lrRewindMs > 0; }
     void setLrRewind(bool on) override
     {
@@ -741,6 +751,55 @@ public:
 
 static FrontendHost host;
 static Gui gui(host);
+
+#ifdef WARPSNES
+static FILE* statsLog = nullptr;
+static uint32_t statsShownAt = 0;
+
+#ifdef __DJGPP__
+static uint64_t statsClock() { return (uint64_t)SDL_GetPerformanceCounter(); }
+#endif
+
+static void toggleStats()
+{
+    statsOn = !statsOn;
+    if (statsOn) {
+#ifdef __DJGPP__
+        // (SDL's clock: the TSC where the CPU has one, which keeps running
+        // under vmdos; uclock() otherwise)
+        SnesStats::setClock(statsClock, (uint64_t)SDL_GetPerformanceFrequency());
+#endif
+        SnesStats::enable(true);
+        SnesStats::report();              // (from now)
+        statsShownAt = SDL_GetTicks();
+        gui.setStatsLines({ "Measuring..." });
+        statsLog = fopen(userDataPath("snesstat.txt").c_str(), "a");
+        if (statsLog) {
+            fprintf(statsLog, "# %s\n", smbEngine ? smbEngine->getROMBaseName().c_str() : "");
+            fflush(statsLog);
+        }
+    } else {
+        SnesStats::enable(false);
+        gui.setStatsLines({});
+        if (statsLog) fclose(statsLog);
+        statsLog = nullptr;
+    }
+}
+
+// Each second: the numbers since the last time, on the screen and in the log
+static void updateStats(uint32_t now)
+{
+    if (!statsOn || now - statsShownAt < 1000) return;
+    statsShownAt = now;
+    SnesStats::Report r = SnesStats::report();
+    if (!r.frames) return;                // (paused or in the menus: keep the last numbers)
+    gui.setStatsLines(SnesStats::screenLines(r, 60.0988));
+    if (statsLog) {
+        fprintf(statsLog, "%s\n", SnesStats::logLine(r).c_str());
+        fflush(statsLog);
+    }
+}
+#endif
 
 // Save/load state, with an on-screen notice (the Gui is declared after the
 // host, so these live out here)
@@ -1313,6 +1372,9 @@ static void hotkey(int sc, bool ctrl, bool shift)
         gui.showToast(msg, Gui::TOAST_SOUND, SDL_GetTicks());
         return;
     }
+#ifdef WARPSNES
+    if (sc == SDL_SCANCODE_F10) { toggleStats(); return; }
+#endif
     if (sc >= SDL_SCANCODE_F5 && sc <= SDL_SCANCODE_F8) {
         int slot = sc - SDL_SCANCODE_F5 + 1;
         if (shift) host.loadState(slot); else host.saveState(slot);
@@ -1601,6 +1663,9 @@ static void mainLoop()
         // In the background: nothing runs, so sleep until something happens
         // (the window coming back, a repaint), redrawing a few times a second
         if (backgroundPaused()) {
+#ifdef WARPSNES
+            SnesStats::Scope idle(SnesStats::IDLE);
+#endif
             SDL_WaitEventTimeout(nullptr, 250);
             now = SDL_GetTicks();
         }
@@ -1707,6 +1772,9 @@ static void mainLoop()
         gui.setZapperMode(smbEngine && smbEngine->isZapperEnabled());
 
         gui.setPausedLabel(halted && smbEngine && !gui.active());
+#ifdef WARPSNES
+        updateStats(now);
+#endif
 
 #ifndef __DJGPP__
         // The game not running (no game, the menus or a dialog up, paused):
@@ -1785,6 +1853,9 @@ static void mainLoop()
         if (delay > 0)
         {
             // Never sleep long at once, even if the clock misbehaves
+#ifdef WARPSNES
+            SnesStats::Scope idle(SnesStats::IDLE);
+#endif
             SDL_Delay(delay > 100 ? 100 : delay);
         }
         else

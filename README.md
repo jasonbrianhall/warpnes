@@ -75,6 +75,7 @@ Joystick support is available on the SDL builds. Turbo rates (30 / 15 / 10 / 7.5
 | L1 (pad)         | Rewind menu                                         |
 | L2 (pad)         | Rewind 5 seconds                                    |
 | L+R held 1 s     | WarpSNES: rewind menu (Input → Hold L+R to Rewind)  |
+| F10              | WarpSNES: statistics, where each frame's time goes  |
 | Tab (hold)       | Fast-forward                                        |
 | ` (left of 1)    | Slow motion: 1/2, 1/4, then normal speed again      |
 | Ctrl+R           | Reset                                               |
@@ -176,6 +177,19 @@ or Docker for MS-DOS). `make help` lists every target.
 # Windows: WarpSNES.exe game.sfc (MSVC) or warpsnes-sdl.exe game.sfc (MinGW)
 # DOS:     WARPSNES.EXE GAME.SFC
 ```
+
+**Statistics** (F10, or Help → Statistics): where each frame's time goes, in
+milliseconds and percent, updated every second in the top left corner: the
+game's code (CPU), DMA/HDMA, the PPU (backgrounds, mode 7, sprites, windows,
+and mixing the layers: priorities, colour math, brightness), the SPC700, the
+sound DSP and a cartridge chip, then the front end's own time, how many
+pieces of lines a frame draws for changes partway along a line (mid-line) and
+how many background lines are the same as the frame before (kept). The same
+numbers go into `snesstat.txt` in the settings folder, a line a second. It's
+off at every start. On the desktop a second thread looks at what's running
+about every 30 µs, so it costs the game nothing; on MS-DOS the clock is read
+at each change (the TSC where the CPU has one). Off, it's a test of a flag
+where each part starts; a build with `-DSNES_NO_STATS` has none of it.
 
 ## Usage
 
