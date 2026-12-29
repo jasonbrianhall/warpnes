@@ -1744,7 +1744,7 @@ private:
 enum MenuId {
     M_LOAD = 1, M_EXIT,
     M_RESET, M_PAUSE, M_AUTORESUME, M_BGPAUSE, M_FFSPEED, M_SAVEPICK, M_LOADPICK,
-    M_VIDEO, M_SCALE, M_SMOOTH, M_FILTER,
+    M_VIDEO, M_SCALE, M_SMOOTH, M_FILTER, M_OVERSCAN,   // (host.videoOption(id - M_SCALE))
     M_INPUT1, M_INPUT2, M_ZAPPER, M_LRREWIND,
     M_VOLUP, M_VOLDOWN, M_MUTE,
     M_GAMEGENIE,
@@ -1770,11 +1770,14 @@ static const std::vector<Menu>& menus()
                     { nullptr, nullptr, 0 },
                     { "Game Genie...", "Ctrl+G", M_GAMEGENIE } } },
 #ifdef __DJGPP__
-        { "Video", { { "Display Mode...", "", M_VIDEO } } },
+        { "Video", { { "Display Mode...", "", M_VIDEO },
+                     { nullptr, nullptr, 0 },
+                     { "Overscan", "", M_OVERSCAN } } },
 #else
         { "Video", { { "Display Mode...", "", M_VIDEO },
                      { nullptr, nullptr, 0 },
                      { "Scaling", "", M_SCALE },
+                     { "Overscan", "", M_OVERSCAN },
                      { "Smoothing", "", M_SMOOTH },
                      { "Filter", "", M_FILTER } } },
 #endif
@@ -1802,7 +1805,7 @@ static bool needsGame(int id)
 // Right-hand column of a menu item: its key, or for the Zapper its setting
 static const char* itemKeys(const MenuItem& it, GuiHost& host)
 {
-    if (it.id >= M_SCALE && it.id <= M_FILTER) {
+    if (it.id >= M_SCALE && it.id <= M_OVERSCAN) {
         const char* v = host.videoOption(it.id - M_SCALE);
         return v ? v : "";
     }
@@ -1969,7 +1972,7 @@ void Gui::menuBox(int menu, int& x, int& y, int& w, int& h) const
         labelW = std::max(labelW, textWidth(it.label));
         // settings shown on the right: room for the longest value
         const char* widest = it.id == M_ZAPPER ? "Auto: off" : it.id == M_VOLUP ? "100%"
-                           : (it.id >= M_SCALE && it.id <= M_FILTER) ? "Sharp bilinear" : it.keys;
+                           : (it.id >= M_SCALE && it.id <= M_OVERSCAN) ? "Sharp bilinear" : it.keys;
         keysW = std::max(keysW, textWidth(widest));
     }
     w = labelW + (keysW ? keysW + 18 : 0) + 16;
@@ -2023,7 +2026,7 @@ void Gui::runMenuItem(int menu, int item)
         case M_INPUT2: dialog.reset(new InputDialog(*this, 1)); break;
         case M_ABOUT: dialog.reset(new AboutDialog(*this)); break;
         case M_GAMEGENIE: dialog.reset(new GameGenieDialog(*this)); break;
-        case M_SCALE: case M_SMOOTH: case M_FILTER:
+        case M_SCALE: case M_SMOOTH: case M_FILTER: case M_OVERSCAN:
             // next choice; the menu stays open to show it
             host.cycleVideoOption(it.id - M_SCALE);
             openMenu = menu;

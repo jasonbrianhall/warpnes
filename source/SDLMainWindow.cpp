@@ -119,6 +119,44 @@ static bool shortcutHeld[KEY_COUNT];
 static int zapperSetting = 0;            // 0 auto, 1 on, 2 off (warpnes.ini [input] zapper)
 static bool zapperLightGunGame = false;  // the loaded game is a known light-gun game
 static int mousePicX = -1, mousePicY = -1; // mouse in picture coordinates (-1: none yet)
+
+// Overscan correction (Video > Overscan): the edges of the picture that a TV
+// hid are cropped off, and what is left is stretched back to the 256x240
+// shape, as a TV filled its screen with it. NES and SNES alike: "Top/bottom"
+// takes 8 lines off the top and the bottom (on the SNES, the black bands
+// around its 224 lines, or the last lines of a 239-line game); "All edges"
+// also takes 8 columns off each side, where NES games scroll new tiles in.
+// The window sizes, the menus and the mouse stay as they are: only the game
+// picture changes. warpnes.ini [video] overscan = 0, 1 or 2.
+enum { OVERSCAN_OFF, OVERSCAN_TOPBOTTOM, OVERSCAN_ALL, OVERSCAN_COUNT };
+static const char* const overscanNames[] = { "Off", "Top/bottom", "All edges" };
+static const int OVERSCAN_LINES = 8, OVERSCAN_COLUMNS = 8;
+static int overscanMode = OVERSCAN_OFF;
+static int cropX() { return overscanMode == OVERSCAN_ALL ? OVERSCAN_COLUMNS : 0; }
+static int cropY() { return overscanMode != OVERSCAN_OFF ? OVERSCAN_LINES : 0; }
+static int visW() { return RENDER_WIDTH - 2 * cropX(); }    // the part of the frame shown
+static int visH() { return RENDER_HEIGHT - 2 * cropY(); }
+
+#ifdef __DJGPP__
+// MS-DOS: the frame with the overscan edges cropped off and the rest
+// stretched back to 256x240 (nearest neighbour: some lines and columns are
+// shown twice); the frame itself when nothing is cropped. The other builds
+// crop and stretch when they draw the texture.
+static const uint16_t* overscanFrame(const uint16_t* frame)
+{
+    if (overscanMode == OVERSCAN_OFF) return frame;
+    static uint16_t buf[RENDER_WIDTH * RENDER_HEIGHT];
+    static int mapX[RENDER_WIDTH];
+    int w = visW(), h = visH();
+    for (int x = 0; x < RENDER_WIDTH; x++) mapX[x] = cropX() + x * w / RENDER_WIDTH;
+    for (int y = 0; y < RENDER_HEIGHT; y++) {
+        const uint16_t* s = frame + (cropY() + y * h / RENDER_HEIGHT) * RENDER_WIDTH;
+        uint16_t* d = buf + y * RENDER_WIDTH;
+        for (int x = 0; x < RENDER_WIDTH; x++) d[x] = s[mapX[x]];
+    }
+    return buf;
+}
+#endif
 static bool mouseLeftDown = false;
 static int triggerHold = 0;              // frames a short click still holds the trigger
 
@@ -480,26 +518,30 @@ public:
     void openRewindMenu();
     void quickRewind();
 
-#ifndef __DJGPP__
     const char* videoOption(int which) override
     {
         switch (which) {
+#ifndef __DJGPP__
             case 0: return scaleNames[scaleMode];
             case 1: return smoothNames[smoothing];
             case 2: return filterNames[filterMode];
+#endif
+            case 3: return overscanNames[overscanMode];
         }
         return nullptr;
     }
     void cycleVideoOption(int which) override
     {
         switch (which) {
+#ifndef __DJGPP__
             case 0: scaleMode = (scaleMode + 1) % SCALE_COUNT; settings.setInt("video", "scale_mode", scaleMode); break;
             case 1: smoothing = (smoothing + 1) % SMOOTH_COUNT; settings.setInt("video", "smoothing", smoothing); break;
             case 2: filterMode = (filterMode + 1) % FILTER_COUNT; settings.setInt("video", "filter", filterMode); break;
+#endif
+            case 3: overscanMode = (overscanMode + 1) % OVERSCAN_COUNT; settings.setInt("video", "overscan", overscanMode); break;
         }
         saveSettings();
     }
-#endif
 
     int zapperSetting() override { return ::zapperSetting; }
     void setZapperSetting(int v) override
@@ -752,6 +794,8 @@ static bool initialize()
     }
     zapperSetting = settings.getInt("input", "zapper", 0);
     if (zapperSetting < 0 || zapperSetting > 2) zapperSetting = 0;
+    overscanMode = settings.getInt("video", "overscan", OVERSCAN_OFF);
+    if (overscanMode < 0 || overscanMode >= OVERSCAN_COUNT) overscanMode = OVERSCAN_OFF;
     volumePercent = std::max(0, std::min(100, settings.getInt("sound", "volume", 100)));
     soundMuted = settings.getInt("sound", "mute", 0) != 0;
     autoResumeOn = settings.getInt("general", "auto_resume", 1) != 0;
@@ -908,12 +952,13 @@ static void shutdown()
     SDL_Quit();
 }
 
-// Put a 256x240 RGB565 picture on the screen
+// Put a 256x240 RGB565 picture on the screen (Video > Overscan: less its
+// edges, stretched back to 256x240)
 static void present(const uint16_t* frame, const uint16_t* overlay = nullptr)
 {
 #ifdef __DJGPP__
     // MS-DOS: straight onto the VESA/VGA screen
-    dos_present(window, frame, RENDER_WIDTH, RENDER_HEIGHT);
+    dos_present(window, overscanFrame(frame), RENDER_WIDTH, RENDER_HEIGHT);
 #else
     int outW, outH;
     SDL_GetRendererOutputSize(renderer, &outW, &outH);
@@ -946,14 +991,18 @@ static void present(const uint16_t* frame, const uint16_t* overlay = nullptr)
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
 
+    // The part of the texture shown: all of it but the overscan edges
+    // (texture pixels per picture pixel: f, then the prescale's k), drawn
+    // into the 256x240-shaped dst all the same
+    int sw = visW() * f, sh = visH() * f, sk = 1;
     SDL_Texture* src = texture;
     SDL_ScaleMode filterHow = smoothing == SMOOTH_NEAREST ? SDL_ScaleModeNearest : SDL_ScaleModeLinear;
     if (smoothing == SMOOTH_SHARP) {
         // Sharp bilinear: the largest whole-number scale with nearest
         // neighbour, then bilinear for the rest. Crisp pixels, all the same
         // size, at any window size.
-        int k = SDL_min(dst.w / tw, dst.h / th);
-        if (dst.w % tw == 0 && dst.h % th == 0 && dst.w / tw == dst.h / th) {
+        int k = SDL_min(dst.w / sw, dst.h / sh);
+        if (dst.w % sw == 0 && dst.h % sh == 0 && dst.w / sw == dst.h / sh) {
             filterHow = SDL_ScaleModeNearest;   // exact multiple: nearest is perfect
         } else if (k >= 2 && SDL_RenderTargetSupported(renderer) &&
                    sizeTexture(prescaleTex, prescaleW, prescaleH, tw * k, th * k, SDL_TEXTUREACCESS_TARGET)) {
@@ -962,10 +1011,12 @@ static void present(const uint16_t* frame, const uint16_t* overlay = nullptr)
             SDL_RenderCopy(renderer, texture, NULL, NULL);
             SDL_SetRenderTarget(renderer, NULL);
             src = prescaleTex;
+            sk = k;
         }
     }
+    SDL_Rect shown = { cropX() * f * sk, cropY() * f * sk, sw * sk, sh * sk };
     SDL_SetTextureScaleMode(src, filterHow);
-    SDL_RenderCopy(renderer, src, NULL, &dst);
+    SDL_RenderCopy(renderer, src, &shown, &dst);
 
     // Menus, pointer and crosshair over it, sharp: the layer is drawn at
     // overlayScale, near the picture's size on the screen
@@ -1067,7 +1118,9 @@ static void updateZapper(bool playing)
     bool onPicture = mousePicX >= 0 && mousePicX < RENDER_WIDTH && mousePicY >= 0 && mousePicY < RENDER_HEIGHT;
     bool trigger = playing && (mouseLeftDown || triggerHold > 0);
     if (triggerHold > 0) triggerHold--;
-    smbEngine->setZapperState(onPicture ? mousePicX : -1, onPicture ? mousePicY : -1, trigger);
+    // Video > Overscan: the spot on the screen -> the spot in the frame
+    int zx = cropX() + mousePicX * visW() / RENDER_WIDTH, zy = cropY() + mousePicY * visH() / RENDER_HEIGHT;
+    smbEngine->setZapperState(onPicture ? zx : -1, onPicture ? zy : -1, trigger);
 }
 
 // Crosshair over the picture (only on what is shown, not what the Zapper sees)
@@ -1407,8 +1460,9 @@ static void mainLoop()
                 static std::vector<uint16_t> big;
                 int bw = RENDER_WIDTH * gs;
                 big.resize((size_t)bw * RENDER_HEIGHT * gs);
+                const uint16_t* shown = overscanFrame(renderBuffer16);
                 for (int y = 0; y < RENDER_HEIGHT; y++) {
-                    const uint16_t* s = renderBuffer16 + y * RENDER_WIDTH;
+                    const uint16_t* s = shown + y * RENDER_WIDTH;
                     uint16_t* d = &big[(size_t)y * gs * bw];
                     for (int x = 0; x < RENDER_WIDTH; x++)
                         for (int k = 0; k < gs; k++) *d++ = s[x];
@@ -1419,10 +1473,10 @@ static void mainLoop()
                 gui.draw(big.data(), RENDER_WIDTH, RENDER_HEIGHT, y0, y1, now, gs);
                 dos_present_scaled(window, big.data(), RENDER_WIDTH, RENDER_HEIGHT, gs);
             } else {
-                memcpy(guiBuffer16, renderBuffer16, sizeof(guiBuffer16));
+                memcpy(guiBuffer16, overscanFrame(renderBuffer16), sizeof(guiBuffer16));
                 if (!gui.active()) drawCrosshair(guiBuffer16);
                 gui.draw(guiBuffer16, RENDER_WIDTH, RENDER_HEIGHT, y0, y1, now);
-                present(guiBuffer16);
+                dos_present(window, guiBuffer16, RENDER_WIDTH, RENDER_HEIGHT);
             }
 #else
             // On their own layer, so smoothing and filters leave them sharp
@@ -1435,9 +1489,9 @@ static void mainLoop()
         else if (smbEngine && smbEngine->isZapperEnabled())
         {
 #ifdef __DJGPP__
-            memcpy(guiBuffer16, renderBuffer16, sizeof(guiBuffer16));
+            memcpy(guiBuffer16, overscanFrame(renderBuffer16), sizeof(guiBuffer16));
             drawCrosshair(guiBuffer16);
-            present(guiBuffer16);
+            dos_present(window, guiBuffer16, RENDER_WIDTH, RENDER_HEIGHT);
 #else
             clearOverlay();
             drawCrosshair(overlay16.data(), overlayScale);

@@ -79,9 +79,9 @@ public:
     virtual InputConfig& input() = 0;
     virtual void inputChanged() = 0;        // save, reopen joysticks
 
-    // Picture options of the desktop builds (0 scaling, 1 smoothing,
-    // 2 filter): the current choice's name, or null when there are none
-    // (MS-DOS); cycle: next choice
+    // Picture options (0 scaling, 1 smoothing, 2 filter: the desktop
+    // builds; 3 overscan: every build): the current choice's name, or null
+    // when there are none (MS-DOS: 0-2); cycle: next choice
     virtual const char* videoOption(int) { return nullptr; }
     virtual void cycleVideoOption(int) {}
 

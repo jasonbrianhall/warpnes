@@ -19,6 +19,7 @@ The primary frontend is **SDL2** (Linux, Windows, and an MS-DOS port via SDL3). 
 - Turbo A/B (configurable rate per player)
 - Keyboard + joystick/gamepad; DOS SDL build also supports Gravis GamePad Pro (GrIP)
 - xBRZ scaling (SDL/GTK)
+- Overscan correction: Video > Overscan crops the edges a TV hid and stretches the rest back to the 256x240 shape (Off, Top/bottom = 8 lines off the top and bottom, All edges = also 8 columns off each side), NES and SNES, in the Linux, Windows and MS-DOS SDL builds
 - Volume / mute independent of system volume
 - In-game SDL menus (Game, Video, Sound, Input, Help)
 

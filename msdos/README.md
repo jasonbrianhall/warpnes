@@ -106,6 +106,9 @@ without stopping the game.
                      turns them off), short names otherwise
   Game               reset, save and load states
   Video > Display Mode  switch between the VESA/VGA modes the card has
+  Video > Overscan   crop the edges a TV hid, the rest stretched back to
+                     the full picture: Off, Top/bottom (8 lines off the top
+                     and bottom) or All edges (also 8 columns off each side)
   Input > Player 1/2    keys and joystick buttons: click a button (or move
                      to it with the arrows and press Enter), then press the
                      key or joystick button; right-click or Del clears it.
