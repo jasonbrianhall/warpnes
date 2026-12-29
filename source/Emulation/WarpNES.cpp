@@ -463,6 +463,7 @@ bool WarpNES::parseNESHeader(std::ifstream &file) {
   nesHeader.fourScreen = (header[6] & 0x08) != 0;
   nesHeader.chrRamSize = 0;
   if (isINES2 && (header[11] & 0x0F)) nesHeader.chrRamSize = 64u << (header[11] & 0x0F);
+  nesHeader.expansionDevice = isINES2 ? (header[15] & 0x3F) : 0;
   if (nesHeader.mapper == 155) nesHeader.mapper = 1;  // MMC1A: same as MMC1 here
 
   nesHeader.mirroring = header[6] & 0x01;
@@ -2490,12 +2491,14 @@ uint8_t WarpNES::readBus(uint16_t address) {
       syncAPU();
       return apu->readStatus();
     case 0x4016:
+      if (fourScoreOn) return readFourScore(0);
       return controller1->readByte(PLAYER_1);
     case 0x4017: {
       if (zapperEnabled && zapper) {
         zapper->setLightDetected(zapperSeesLight());
         return zapper->readByte();
       } else {
+        if (fourScoreOn) return readFourScore(1);
         return controller2->readByte(PLAYER_2);
       }
     }
@@ -2553,6 +2556,13 @@ void WarpNES::writeByteSlow(uint16_t address, uint8_t value) {
         case 0x4016:
             controller1->writeByte(value);
             controller2->writeByte(value);
+            // Four Score: strobe high latches all four pads (and keeps
+            // latching until it goes low again)
+            fourScoreStrobe = (value & 1) != 0;
+            if (fourScoreStrobe) {
+                fourScoreShift[0] = fourScoreReport(0);
+                fourScoreShift[1] = fourScoreReport(1);
+            }
             break;
 
         default:
@@ -2718,6 +2728,40 @@ void WarpNES::debugAudioChannels() { apu->debugAudio(); }
 Controller &WarpNES::getController1() { return *controller1; }
 
 Controller &WarpNES::getController2() { return *controller2; }
+
+// ---- Four Score (nesdev wiki, "Four player adapters")
+void WarpNES::setFourScore(bool on) {
+  fourScoreOn = on;
+  fourScoreShift[0] = fourScoreReport(0);
+  fourScoreShift[1] = fourScoreReport(1);
+}
+
+void WarpNES::setFourScoreButtons(int pad, uint8_t buttons) {
+  if (pad == 2 || pad == 3) fourScorePads[pad - 2] = buttons;
+}
+
+// One port's report, in read order from bit 0: bits 0-7 pad 1 or 2 (A, B,
+// Select, Start, Up, Down, Left, Right), 8-15 pad 3 or 4, then the
+// signature: read 19 is 1 on $4016, read 18 on $4017, the rest 0
+uint32_t WarpNES::fourScoreReport(int port) const {
+  const Controller &c = port == 0 ? *controller1 : *controller2;
+#ifdef ALLEGRO_BUILD
+  uint32_t pad = c.getButtonStates();   // (the same bit order)
+#else
+  Player who = port == 0 ? PLAYER_1 : PLAYER_2;
+  uint32_t pad = 0;
+  for (int b = 0; b < 8; b++)
+    if (c.getButtonState(who, (ControllerButton)b)) pad |= 1u << b;
+#endif
+  return pad | ((uint32_t)fourScorePads[port] << 8) | (port == 0 ? 1u << 19 : 1u << 18);
+}
+
+uint8_t WarpNES::readFourScore(int port) {
+  if (fourScoreStrobe) fourScoreShift[port] = fourScoreReport(port);
+  uint8_t bit = fourScoreShift[port] & 1;
+  if (!fourScoreStrobe) fourScoreShift[port] = (fourScoreShift[port] >> 1) | 0x800000;
+  return 0x40 | bit;
+}
 
 // CPU state access
 WarpNES::CPUState WarpNES::getCPUState() const {

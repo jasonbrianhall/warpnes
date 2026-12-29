@@ -1116,8 +1116,9 @@ public:
             case GuiEvent::MouseDown: {
                 captureKey = captureJoy = -1;
                 if (joyBtn.hit(e.x, e.y)) {
-                    // cycle None, 1, 2, ... (up to the joysticks present, at least 2)
-                    int n = std::max(2, in.joystickCount());
+                    // cycle None, 1, 2, ... (up to the joysticks present, at least 2,
+                    // and at least this player's number)
+                    int n = std::max(std::max(2, player + 1), in.joystickCount());
                     pi.joystick = (pi.joystick + 2) % (n + 1) - 1;
                     break;
                 }
@@ -1168,7 +1169,7 @@ public:
                     case SDL_SCANCODE_KP_ENTER:
                     case SDL_SCANCODE_SPACE:
                         if (focusRow == 0) {
-                            int n = std::max(2, in.joystickCount());
+                            int n = std::max(std::max(2, player + 1), in.joystickCount());
                             pi.joystick = (pi.joystick + 2) % (n + 1) - 1;
                         } else if (focusRow <= ROWS) {
                             int nb = rowBinding(focusRow - 1);
@@ -1746,7 +1747,7 @@ enum MenuId {
     M_LOAD = 1, M_EXIT,
     M_RESET, M_PAUSE, M_AUTORESUME, M_BGPAUSE, M_FFSPEED, M_SLOWMO, M_SAVEPICK, M_LOADPICK, M_SCREENSHOT,
     M_VIDEO, M_SCALE, M_SMOOTH, M_FILTER, M_OVERSCAN,   // (host.videoOption(id - M_SCALE))
-    M_INPUT1, M_INPUT2, M_ZAPPER, M_LRREWIND,
+    M_INPUT1, M_INPUT2, M_INPUT3, M_INPUT4, M_ZAPPER, M_FOURSCORE, M_LRREWIND,
     M_VOLUP, M_VOLDOWN, M_MUTE,
     M_GAMEGENIE,
     M_ABOUT
@@ -1789,8 +1790,14 @@ static const std::vector<Menu>& menus()
                      { nullptr, nullptr, 0 },
                      { "Mute", "Ctrl+M", M_MUTE } } },
         { "Input", { { "Player 1...", "", M_INPUT1 }, { "Player 2...", "", M_INPUT2 },
+#ifndef WARPSNES
+                     { "Player 3...", "", M_INPUT3 }, { "Player 4...", "", M_INPUT4 },
+#endif
                      { nullptr, nullptr, 0 },
                      { "Zapper (mouse)", "", M_ZAPPER },
+#ifndef WARPSNES
+                     { "Four Score (4 players)", "", M_FOURSCORE },
+#endif
 #ifdef WARPSNES
                      { "Hold L+R to Rewind", "", M_LRREWIND },
 #endif
@@ -1837,6 +1844,13 @@ static const char* itemKeys(const MenuItem& it, GuiHost& host)
             case 1: return "On";
             case 2: return "Off";
             default: return host.zapperActive() ? "Auto: on" : "Auto: off";
+        }
+    }
+    if (it.id == M_FOURSCORE) {
+        switch (host.fourScoreSetting()) {
+            case 1: return "On";
+            case 2: return "Off";
+            default: return host.fourScoreActive() ? "Auto: on" : "Auto: off";
         }
     }
     return it.keys;
@@ -1978,7 +1992,7 @@ void Gui::menuBox(int menu, int& x, int& y, int& w, int& h) const
         if (!it.label) continue;
         labelW = std::max(labelW, textWidth(it.label));
         // settings shown on the right: room for the longest value
-        const char* widest = it.id == M_ZAPPER ? "Auto: off" : it.id == M_VOLUP ? "100%"
+        const char* widest = (it.id == M_ZAPPER || it.id == M_FOURSCORE) ? "Auto: off" : it.id == M_VOLUP ? "100%"
                            : (it.id >= M_SCALE && it.id <= M_OVERSCAN) ? "Sharp bilinear" : it.keys;
         keysW = std::max(keysW, textWidth(widest));
     }
@@ -2032,6 +2046,8 @@ void Gui::runMenuItem(int menu, int item)
         case M_VIDEO: dialog.reset(new VideoDialog(*this)); break;
         case M_INPUT1: dialog.reset(new InputDialog(*this, 0)); break;
         case M_INPUT2: dialog.reset(new InputDialog(*this, 1)); break;
+        case M_INPUT3: dialog.reset(new InputDialog(*this, 2)); break;
+        case M_INPUT4: dialog.reset(new InputDialog(*this, 3)); break;
         case M_ABOUT: dialog.reset(new AboutDialog(*this)); break;
         case M_GAMEGENIE: dialog.reset(new GameGenieDialog(*this)); break;
         case M_SCALE: case M_SMOOTH: case M_FILTER: case M_OVERSCAN:
@@ -2080,6 +2096,12 @@ void Gui::runMenuItem(int menu, int item)
         case M_ZAPPER:
             // Auto -> On -> Off -> Auto; the menu stays open to show it
             host.setZapperSetting((host.zapperSetting() + 1) % 3);
+            openMenu = menu;
+            hotItem = item;
+            break;
+        case M_FOURSCORE:
+            // Auto -> On -> Off -> Auto; the menu stays open to show it
+            host.setFourScoreSetting((host.fourScoreSetting() + 1) % 3);
             openMenu = menu;
             hotItem = item;
             break;

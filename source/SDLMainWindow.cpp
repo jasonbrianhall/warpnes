@@ -194,6 +194,37 @@ static bool zapperWanted()
 {
     return zapperSetting == 1 || (zapperSetting == 0 && zapperLightGunGame);
 }
+
+// Four Score (players 3 and 4): 0 auto, 1 on, 2 off (warpnes.ini [input]
+// four_score). Auto turns it on for games known to use it: by the NES 2.0
+// header, or by file name (nesdev wiki's list of Four Score games).
+static int fourScoreSetting = 0;
+static bool fourScoreGame = false;
+
+static bool isFourScoreGame(const std::string& path)
+{
+    std::string n = path;
+    size_t slash = n.find_last_of("/\\");
+    if (slash != std::string::npos) n = n.substr(slash + 1);
+    for (auto& c : n) c = (char)tolower((unsigned char)c);
+    static const char* names[] = {
+        "gauntlet ii", "gauntlet 2", "nightmare on elm street", "bomberman ii", "bomberman 2",
+        "golf power", "harlem globetrotters", "indy heat", "kings of the beach", "m.u.l.e",
+        "fast break", "monster truck rally", "play action football", "nintendo world cup",
+        "pro-am ii", "pro am ii", "pro-am 2", "rackets & rivals", "rackets and rivals", "roundball",
+        "smash t.v", "smash tv", "super jeopardy", "super off road", "super off-road",
+        "swords and serpents", "swords & serpents", "top players", "spike v", "championship v",
+        "spot - the video game", "spot the video game", "wit's",
+    };
+    for (const char* k : names)
+        if (n.find(k) != std::string::npos) return true;
+    return false;
+}
+
+static bool fourScoreWanted()
+{
+    return fourScoreSetting == 1 || (fourScoreSetting == 0 && fourScoreGame);
+}
 #ifndef __DJGPP__
 static int windowScale = 3;
 static bool fullscreen = false;
@@ -452,6 +483,10 @@ public:
         paused = false;
         zapperLightGunGame = isLightGunGame(path);
         engine->enableZapper(zapperWanted());
+#ifndef WARPSNES
+        fourScoreGame = engine->romWantsFourScore() || isFourScoreGame(path);
+        engine->setFourScore(fourScoreWanted());
+#endif
         memset(renderBuffer16, 0, sizeof(renderBuffer16));
         size_t rewindHeld = rewindHistory.memoryUsed();
         rewindHistory.clear();   // its snapshots belong to the old game
@@ -604,6 +639,18 @@ public:
         if (smbEngine) smbEngine->enableZapper(zapperWanted());
     }
     bool zapperActive() override { return smbEngine && zapperWanted(); }
+
+#ifndef WARPSNES
+    int fourScoreSetting() override { return ::fourScoreSetting; }
+    void setFourScoreSetting(int v) override
+    {
+        ::fourScoreSetting = v;
+        settings.setInt("input", "four_score", v);
+        saveSettings();
+        if (smbEngine) smbEngine->setFourScore(fourScoreWanted());
+    }
+    bool fourScoreActive() override { return smbEngine && fourScoreWanted(); }
+#endif
 
     int volume() override { return volumePercent; }
     void setVolume(int v) override
@@ -934,6 +981,8 @@ static bool initialize()
     }
     zapperSetting = settings.getInt("input", "zapper", 0);
     if (zapperSetting < 0 || zapperSetting > 2) zapperSetting = 0;
+    fourScoreSetting = settings.getInt("input", "four_score", 0);
+    if (fourScoreSetting < 0 || fourScoreSetting > 2) fourScoreSetting = 0;
     overscanMode = settings.getInt("video", "overscan", OVERSCAN_OFF);
     if (overscanMode < 0 || overscanMode >= OVERSCAN_COUNT) overscanMode = OVERSCAN_OFF;
     volumePercent = std::max(0, std::min(100, settings.getInt("sound", "volume", 100)));
@@ -1423,24 +1472,31 @@ static void handleEvent(const SDL_Event& event, uint32_t now)
     }
 }
 
-// Rewind buttons (either player's): the menu and quick rewind while
+// Rewind buttons (any player's): the menu and quick rewind while
 // playing; in the menu, the pad's directions, A, B and the rewind button
 // work it (the keyboard's come in as key events)
 static void rewindButtons(uint32_t now)
 {
-    static bool wasHeld[2][INPUT_BINDINGS];   // keyboard and pad
-    static bool padWas[2][INPUT_BINDINGS];    // pad only
+    static bool wasHeld[INPUT_PLAYERS][INPUT_BINDINGS];   // keyboard and pad
+    static bool padWas[INPUT_PLAYERS][INPUT_BINDINGS];    // pad only
     static uint32_t repeatAt = 0;
 
     int keyCount = 0;
     const Uint8* keys = (const Uint8*)SDL_GetKeyboardState(&keyCount);
-    bool held[2][INPUT_BINDINGS], pad[2][INPUT_BINDINGS];
-    for (int p = 0; p < 2; p++) {
+    bool held[INPUT_PLAYERS][INPUT_BINDINGS], pad[INPUT_PLAYERS][INPUT_BINDINGS];
+    for (int p = 0; p < INPUT_PLAYERS; p++) {
         input.held(p, keys, held[p]);
         input.held(p, nullptr, pad[p]);
     }
     auto pressed = [&](bool (*cur)[INPUT_BINDINGS], bool (*was)[INPUT_BINDINGS], int b) {
-        return (cur[0][b] && !was[0][b]) || (cur[1][b] && !was[1][b]);
+        for (int p = 0; p < INPUT_PLAYERS; p++)
+            if (cur[p][b] && !was[p][b]) return true;
+        return false;
+    };
+    auto anyPad = [&](int b) {
+        for (int p = 0; p < INPUT_PLAYERS; p++)
+            if (pad[p][b]) return true;
+        return false;
     };
 
     if (gui.rewinding()) {
@@ -1454,10 +1510,10 @@ static void rewindButtons(uint32_t now)
         // Left/right: once, then repeating while held
         // (up/down: 10 at a time)
         int sc = 0;
-        if (pad[0][6] || pad[1][6]) sc = SDL_SCANCODE_LEFT;
-        else if (pad[0][7] || pad[1][7]) sc = SDL_SCANCODE_RIGHT;
-        else if (pad[0][4] || pad[1][4]) sc = SDL_SCANCODE_UP;
-        else if (pad[0][5] || pad[1][5]) sc = SDL_SCANCODE_DOWN;
+        if (anyPad(6)) sc = SDL_SCANCODE_LEFT;
+        else if (anyPad(7)) sc = SDL_SCANCODE_RIGHT;
+        else if (anyPad(4)) sc = SDL_SCANCODE_UP;
+        else if (anyPad(5)) sc = SDL_SCANCODE_DOWN;
         bool newDir = pressed(pad, padWas, 4) || pressed(pad, padWas, 5) ||
                       pressed(pad, padWas, 6) || pressed(pad, padWas, 7);
         if (sc && newDir) { send(sc, false); repeatAt = now + 350; }
@@ -1547,13 +1603,15 @@ static void mainLoop()
             bool slow = !ff && slowFactor > 1;
             // Buttons pressed in the frames in between count for the next
             // one the game runs, so a quick tap isn't missed
-            static bool latch1[PAD_BUTTONS], latch2[PAD_BUTTONS];
+            // (every player's: 3 and 4 too, for the Four Score)
+            static bool slowLatch[INPUT_PLAYERS][PAD_BUTTONS];
             if (slow && slowTick++ % (unsigned)slowFactor != 0) {
                 frames = 0;
-                bool p1[PAD_BUTTONS], p2[PAD_BUTTONS];
-                input.read(0, keys, p1);
-                input.read(1, keys, p2);
-                for (int b = 0; b < PAD_BUTTONS; b++) { latch1[b] |= p1[b]; latch2[b] |= p2[b]; }
+                for (int p = 0; p < INPUT_PLAYERS; p++) {
+                    bool held[PAD_BUTTONS];
+                    input.read(p, keys, held);
+                    for (int b = 0; b < PAD_BUTTONS; b++) slowLatch[p][b] |= held[b];
+                }
             }
             audioSlow = slow ? slowFactor : 1;
             uint32_t ffStart = SDL_GetTicks();
@@ -1561,19 +1619,25 @@ static void mainLoop()
             gui.setSlowMotionLabel(slow ? "1/" + std::to_string(slowFactor) : "");
             for (int step = 0; step < frames; step++) {
                 if (ff && ffSpeed == 0 && step > 0 && SDL_GetTicks() - ffStart >= 14) break;
-                bool p1[PAD_BUTTONS], p2[PAD_BUTTONS];   // the NES buttons; WarpSNES: and X Y L R
+                // the NES buttons; WarpSNES: and X Y L R. Players 3 and 4
+                // (the NES build): the Four Score's pads.
+                bool pads[INPUT_PLAYERS][PAD_BUTTONS];
+                bool (&p1)[PAD_BUTTONS] = pads[0];
+                bool (&p2)[PAD_BUTTONS] = pads[1];
                 input.nextFrame();   // turbo A/B
-                input.read(0, keys, p1);
-                input.read(1, keys, p2);
-                for (int b = 0; b < PAD_BUTTONS; b++) {
-                    p1[b] |= latch1[b]; p2[b] |= latch2[b];
-                    latch1[b] = latch2[b] = false;
+                for (int p = 0; p < INPUT_PLAYERS; p++) {
+                    input.read(p, keys, pads[p]);
+                    for (int b = 0; b < PAD_BUTTONS; b++) {
+                        pads[p][b] |= slowLatch[p][b];
+                        slowLatch[p][b] = false;
+                    }
                 }
                 // Just back from the rewind menu: wait for the buttons to be let go
                 if (rewindWaitRelease) {
                     bool any = false;
-                    for (int b = 0; b < PAD_BUTTONS; b++) any = any || p1[b] || p2[b];
-                    if (any) { for (int b = 0; b < PAD_BUTTONS; b++) p1[b] = p2[b] = false; }
+                    for (int p = 0; p < INPUT_PLAYERS; p++)
+                        for (int b = 0; b < PAD_BUTTONS; b++) any = any || pads[p][b];
+                    if (any) memset(pads, 0, sizeof(pads));
                     else rewindWaitRelease = false;
                 }
                 // $4016 reads player 1 of controller 1, $4017 player 2 of controller 2
@@ -1583,6 +1647,13 @@ static void mainLoop()
                     c1.setButtonState(PLAYER_1, (ControllerButton)b, p1[b]);
                     c2.setButtonState(PLAYER_2, (ControllerButton)b, p2[b]);
                 }
+#ifndef WARPSNES
+                for (int p = 2; p < INPUT_PLAYERS; p++) {
+                    uint8_t bits = 0;
+                    for (int b = 0; b < NES_BUTTONS; b++) if (pads[p][b]) bits |= 1 << b;
+                    smbEngine->setFourScoreButtons(p, bits);
+                }
+#endif
                 updateZapper(true);
                 gameRan = true;
                 smbEngine->update();

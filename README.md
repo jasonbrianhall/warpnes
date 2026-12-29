@@ -17,6 +17,7 @@ The primary frontend is **SDL2** (Linux, Windows, and an MS-DOS port via SDL3). 
 - Auto-resume on quit (can be disabled); Ctrl+R resets
 - Game Genie codes
 - Zapper support (mouse as light gun; Auto/On/Off in Input menu)
+- Four Score (4 players) for games like Gauntlet II and Super Spike V'Ball (Auto/On/Off in Input menu)
 - Turbo A/B (configurable rate per player)
 - Keyboard + joystick/gamepad; DOS SDL build also supports Gravis GamePad Pro (GrIP)
 - xBRZ scaling (SDL/GTK)
@@ -48,6 +49,17 @@ The primary frontend is **SDL2** (Linux, Windows, and an MS-DOS port via SDL3). 
 | Start    | P            |
 | Turbo A  | M            |
 | Turbo B  | N            |
+
+### Players 3 and 4 (Four Score)
+| Action   | Player 3 keyboard | Player 4 keyboard |
+|----------|-------------------|-------------------|
+| D-pad    | Keypad 8 5 4 6    | (none)            |
+| A        | Keypad .          | (none)            |
+| B        | Keypad 0          | (none)            |
+| Select   | Keypad 7          | (none)            |
+| Start    | Keypad 9          | (none)            |
+
+Players 3 and 4 play on the third and fourth joystick; their keys and buttons are set under **Input → Player 3/4**. They only reach the game while the Four Score is on: **Input → Four Score** is Auto (on for games known to use it, by the NES 2.0 header or the file name, e.g. "Gauntlet II (USA).nes"), On or Off. With the Zapper on, the Zapper keeps port 2. SDL builds only (Linux, Windows, MS-DOS); the GTK and Allegro front ends stay at two players.
 
 Joystick support is available on the SDL builds. Turbo rates (30 / 15 / 10 / 7.5 Hz) are set per player under **Input → Player 1/2**. On a typical SNES-style pad, Turbo A/B default to the buttons corresponding to X/Y.
 
@@ -211,7 +223,7 @@ Coverage is broad and growing; a small number of highly obscure or extremely tim
 
 Settings are stored next to the executable (or under `%APPDATA%\WarpNES` for the Windows installer build). On DOS the main file is `WARPNES.INI`. Key areas:
 
-- Input (keys, joystick buttons, turbo rates, Zapper)
+- Input (keys, joystick buttons, turbo rates, Zapper, Four Score)
 - Video (scale, filter, display mode on DOS)
 - Sound (volume, mute)
 - Game (fast-forward speed, resume behavior, pause in background)

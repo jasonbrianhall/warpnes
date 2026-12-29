@@ -102,6 +102,17 @@ public:
   Controller &getController1();
   Controller &getController2();
 
+  // Four Score (the NES 4-player adapter) in both controller ports: after a
+  // strobe, $4016 gives 24 bits (pad 1, pad 3, then the adapter's
+  // signature) and $4017 the same for pads 2 and 4. Pads 1 and 2 come from
+  // getController1/2() as always; the front end sets pads 3 and 4 every
+  // frame (bit b = ControllerButton b). With the Zapper on, it keeps port 2.
+  void setFourScore(bool on);
+  bool isFourScore() const { return fourScoreOn; }
+  void setFourScoreButtons(int pad, uint8_t buttons);   // pad 2 = player 3, 3 = player 4
+  // The ROM's NES 2.0 header says it's played with the Four Score
+  bool romWantsFourScore() const { return nesHeader.isNES2 && nesHeader.expansionDevice == 0x03; }
+
   // Save states
   void saveState(const std::string &filename);
   bool loadState(const std::string &filename);
@@ -177,6 +188,7 @@ public:
     bool isNES2 = false;
     bool fourScreen = false; // header byte 6 bit 3
     uint32_t chrRamSize = 0; // NES 2.0 CHR-RAM size (0 = unspecified)
+    uint8_t expansionDevice = 0; // NES 2.0 byte 15: default controller (3 = Four Score)
   } nesHeader;
   class Mapper* ext = nullptr;  // mappers implemented in Mappers.cpp
   void createExtMapper();
@@ -242,6 +254,15 @@ private:
 
   Controller *controller1;
   Controller *controller2;
+
+  // Four Score: pads 3 and 4, each port's 24-bit report (read from bit 0;
+  // ones come in from the top, so reads past 24 give 1) and the strobe
+  bool fourScoreOn = false;
+  uint8_t fourScorePads[2] = {0, 0};
+  uint32_t fourScoreShift[2] = {0, 0};
+  bool fourScoreStrobe = false;
+  uint32_t fourScoreReport(int port) const;
+  uint8_t readFourScore(int port);
 
   // Memory mapping
   // CPU bus. RAM and cached PRG ROM are handled here, inline, since every

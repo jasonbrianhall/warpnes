@@ -35,6 +35,13 @@ enum { PAD_X = 12, PAD_Y = 13, PAD_L = 14, PAD_R = 15, INPUT_BINDINGS = 16, PAD_
 enum { INPUT_BINDINGS = 12, PAD_BUTTONS = NES_BUTTONS };
 #endif
 enum { TURBO_RATE_MIN = 1, TURBO_RATE_MAX = 4 };
+// Players with their own controls: the NES build has 4 (players 3 and 4
+// play through the Four Score), WarpSNES 2
+#ifdef WARPSNES
+enum { INPUT_PLAYERS = 2 };
+#else
+enum { INPUT_PLAYERS = 4 };
+#endif
 
 struct PlayerInput
 {
@@ -47,7 +54,7 @@ struct PlayerInput
 class InputConfig
 {
 public:
-    PlayerInput player[2];
+    PlayerInput player[INPUT_PLAYERS];
 
     InputConfig();
     void setDefaults(int p);
@@ -64,7 +71,7 @@ public:
     // Button b of joystick j held (false when there's no such joystick)
     bool joyButtonHeld(int j, int b) const;
     // Is a key press (SDL scancode) or joystick j's button press binding b
-    // of either player? For presses too short to be seen held at a frame.
+    // of any player? For presses too short to be seen held at a frame.
     bool keyIs(int scancode, int b) const;
     bool joyButtonIs(int j, int button, int b) const;
 
@@ -89,8 +96,8 @@ private:
     int joyCount;
     unsigned turboFrame = 0;
     // per player, Turbo A / Turbo B: held last frame, and the frame it went down
-    mutable bool turboWasHeld[2][2] = {};
-    mutable unsigned turboStart[2][2] = {};
+    mutable bool turboWasHeld[INPUT_PLAYERS][2] = {};
+    mutable unsigned turboStart[INPUT_PLAYERS][2] = {};
 };
 
 #endif // SDL_INPUT_HPP
