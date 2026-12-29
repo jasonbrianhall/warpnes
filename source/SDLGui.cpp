@@ -1554,7 +1554,7 @@ public:
             "Backspace   Rewind menu (pad L1)",
             "\\           Back 5 seconds (pad R1)",
 #endif
-            "Tab (hold)  Fast forward",
+            "Tab (hold)  Fast forward (` slow)",
 #ifndef __DJGPP__
             "F11         Full screen",
 #endif
@@ -1744,7 +1744,7 @@ private:
 // ---------------------------------------------------------------- menus
 enum MenuId {
     M_LOAD = 1, M_EXIT,
-    M_RESET, M_PAUSE, M_AUTORESUME, M_BGPAUSE, M_FFSPEED, M_SAVEPICK, M_LOADPICK, M_SCREENSHOT,
+    M_RESET, M_PAUSE, M_AUTORESUME, M_BGPAUSE, M_FFSPEED, M_SLOWMO, M_SAVEPICK, M_LOADPICK, M_SCREENSHOT,
     M_VIDEO, M_SCALE, M_SMOOTH, M_FILTER, M_OVERSCAN,   // (host.videoOption(id - M_SCALE))
     M_INPUT1, M_INPUT2, M_ZAPPER, M_LRREWIND,
     M_VOLUP, M_VOLDOWN, M_MUTE,
@@ -1765,6 +1765,7 @@ static const std::vector<Menu>& menus()
                     { "Pause in Background", "", M_BGPAUSE },
 #endif
                     { "Fast Forward (Tab)", "", M_FFSPEED },
+                    { "Slow Motion (`)", "", M_SLOWMO },
                     { nullptr, nullptr, 0 },
                     { "Save State...", "F5-F8", M_SAVEPICK },
                     { "Load State...", "Sh+F5-F8", M_LOADPICK },
@@ -1820,6 +1821,10 @@ static const char* itemKeys(const MenuItem& it, GuiHost& host)
     if (it.id == M_AUTORESUME) return host.autoResume() ? "On" : "Off";
     if (it.id == M_BGPAUSE) return host.pauseInBackground() ? "On" : "Off";
     if (it.id == M_LRREWIND) return host.lrRewind() ? "On" : "Off";
+    if (it.id == M_SLOWMO) {
+        int v = host.slowMotion();
+        return v == 2 ? "1/2" : v == 4 ? "1/4" : "Off";
+    }
     if (it.id == M_FFSPEED) {
         static char ff[16];
         int v = host.fastForwardSpeed();
@@ -1902,7 +1907,7 @@ void Gui::showMessage(const std::string& title, const std::string& text)
 
 bool Gui::visible(uint32_t now) const
 {
-    return barOpen || dialog || pendingMessage || pausedLabel || !ffLabel.empty() || toastShowing(now) ||
+    return barOpen || dialog || pendingMessage || pausedLabel || !ffLabel.empty() || !slowLabel.empty() || toastShowing(now) ||
            (mouseSeen && now - lastMouseMove < 2500);
 }
 
@@ -2050,6 +2055,12 @@ void Gui::runMenuItem(int menu, int item)
             hotItem = item;
             break;
         }
+        case M_SLOWMO:
+            // Off -> 1/2 -> 1/4 -> Off; the menu stays open to show it
+            host.cycleSlowMotion();
+            openMenu = menu;
+            hotItem = item;
+            break;
         case M_AUTORESUME:
             // the menu stays open to show it
             host.setAutoResume(!host.autoResume());
@@ -2274,6 +2285,17 @@ void Gui::draw(uint16_t* pixels, int w, int h, int y0, int y1, uint32_t now, int
             hline(bx + 9, by + 2 + r, len, C_WHITE);
         }
         text(bx + 16, by + 2, ffLabel, C_WHITE);
+    }
+    // Slow motion: "1/2" or "1/4" in the same corner, with one arrowhead
+    else if (!slowLabel.empty() && !barOpen) {
+        int bw = 4 + 4 + 3 + textWidth(slowLabel) + 4, bh = 12;
+        int bx = w - bw - 4, by = top + 4 + (recentMouse ? BAR_H : 0);
+        fill(bx, by, bw, bh, C_TITLE);
+        for (int r = 0; r < 7; r++) {
+            int len = r < 4 ? r + 1 : 7 - r;
+            hline(bx + 4, by + 2 + r, len, C_WHITE);
+        }
+        text(bx + 11, by + 2, slowLabel, C_WHITE);
     }
 
     if (toastShowing(now)) drawToast(now);

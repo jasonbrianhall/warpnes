@@ -13,6 +13,7 @@ The primary frontend is **SDL2** (Linux, Windows, and an MS-DOS port via SDL3). 
 - Save states (F5–F8 / Shift+F5–F8) with thumbnail previews in the menu
 - Rewind (see controls below)
 - Fast-forward (hold Tab; 2× / 3× / 4× / Max in the Game menu)
+- Slow motion (` key or Game → Slow Motion: Off → 1/2 → 1/4 speed), for shots that need precise timing such as the swing meter in NES Open; the sound slows down with the game, an octave lower at 1/2. `[input] slow_motion_joy` in warpnes.ini makes a joystick button do it too
 - Auto-resume on quit (can be disabled); Ctrl+R resets
 - Game Genie codes
 - Zapper support (mouse as light gun; Auto/On/Off in Input menu)
@@ -62,6 +63,7 @@ Joystick support is available on the SDL builds. Turbo rates (30 / 15 / 10 / 7.5
 | L2 (pad)         | Rewind 5 seconds                                    |
 | L+R held 1 s     | WarpSNES: rewind menu (Input → Hold L+R to Rewind)  |
 | Tab (hold)       | Fast-forward                                        |
+| ` (left of 1)    | Slow motion: 1/2, 1/4, then normal speed again      |
 | Ctrl+R           | Reset                                               |
 | Ctrl+P           | Pause                                               |
 | Ctrl+= / Ctrl+-  | Volume up / down                                    |

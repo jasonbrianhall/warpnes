@@ -82,6 +82,16 @@ static bool autoResumeOn = true;
 // fast as it goes
 static int ffSpeed = 3;
 static int ffJoyButton = -1;
+// Slow motion: ` (the key left of 1), Game > Slow Motion or [input]
+// slow_motion_joy (a button of player 1's joystick) goes Off -> 1/2 -> 1/4
+// -> Off. The game runs one frame in every 2 or 4, and its sound is
+// stretched to match (lower, like a slowed-down tape). Not saved: a game
+// always starts at normal speed. Holding Tab still fast-forwards.
+static int slowFactor = 1;               // 1 (off), 2 or 4
+static int slowJoyButton = -1;
+static unsigned slowTick = 0;            // frames waited for the next slow one
+static volatile int audioSlow = 1;       // read by the audio callback
+static void cycleSlowMotion() { slowFactor = slowFactor == 1 ? 2 : slowFactor == 2 ? 4 : 1; slowTick = 0; }
 static void autoSave();
 static bool autoLoad();
 static bool running = true;
@@ -213,11 +223,46 @@ static void convertRGB565ToARGB8888(const uint16_t* src, uint32_t* dst, int widt
 /**
  * SDL Audio callback function.
  */
+// Slow motion: take 1/slow of the samples from the emulator and stretch
+// them over the whole buffer (straight lines between them), so the sound
+// plays slower and lower instead of breaking up
+static void slowAudio(uint8_t* buffer, int len, int slow)
+{
+    static std::vector<uint8_t> src;
+    static int phase = 0;                       // output frames since the newest sample
+    static int16_t prev[2] = {0, 0}, cur[2] = {0, 0};
+    int bpf = audioS16 ? 4 : 1, ch = audioS16 ? 2 : 1;
+    int frames = len / bpf;
+    if (phase >= slow) phase = 0;
+    int need = 0;                               // new samples this buffer
+    for (int i = 0, p = phase; i < frames; i++, p = (p + 1) % slow) if (p == 0) need++;
+    src.resize((size_t)(need ? need : 1) * bpf);
+    if (need) smbEngine->audioCallback(src.data(), need * bpf);
+    int k = 0;
+    for (int i = 0; i < frames; i++) {
+        if (phase == 0) {
+            for (int c = 0; c < ch; c++) {
+                prev[c] = cur[c];
+                cur[c] = audioS16 ? ((const int16_t*)src.data())[k * 2 + c] : (int8_t)src[k];
+            }
+            k++;
+        }
+        for (int c = 0; c < ch; c++) {
+            int v = prev[c] + (cur[c] - prev[c]) * (phase + 1) / slow;
+            if (audioS16) ((int16_t*)buffer)[i * 2 + c] = (int16_t)v;
+            else buffer[i] = (uint8_t)(int8_t)v;
+        }
+        phase = (phase + 1) % slow;
+    }
+}
+
 static void audioCallback(void* userdata, uint8_t* buffer, int len)
 {
     if (smbEngine != nullptr)
     {
-        smbEngine->audioCallback(buffer, len);
+        int slow = audioSlow;
+        if (slow > 1) slowAudio(buffer, len, slow);
+        else smbEngine->audioCallback(buffer, len);
         if (audioS16) applyVolumeS16(buffer, len, audioGain);
         else applyVolumeS8(buffer, len, audioGain);
     }
@@ -373,6 +418,7 @@ public:
     bool loadGame(const std::string& path) override
     {
         autoSave();   // the game being left, if any
+        slowFactor = 1;   // a game starts at normal speed
         EmuCore* engine = new EmuCore();
         printf("Loading ROM: %s\n", path.c_str());
         if (!path.empty()) LOG("Load game: %s", path.c_str());
@@ -486,6 +532,8 @@ public:
         settings.setInt("general", "fast_forward_speed", v);
         saveSettings();
     }
+    int slowMotion() override { return slowFactor; }
+    void cycleSlowMotion() override { ::cycleSlowMotion(); }
 #ifdef WARPSNES
     bool lrRewind() override { return lrRewindMs > 0; }
     void setLrRewind(bool on) override
@@ -899,6 +947,7 @@ static bool initialize()
     ffSpeed = settings.getInt("general", "fast_forward_speed", 3);
     if (ffSpeed != 0 && (ffSpeed < 2 || ffSpeed > 4)) ffSpeed = 3;
     ffJoyButton = settings.getInt("input", "fast_forward_joy", -1);
+    slowJoyButton = settings.getInt("input", "slow_motion_joy", -1);
     audioGain = volumeGain(volumePercent, soundMuted);
 
     // Initialize SDL with joystick support
@@ -1183,6 +1232,7 @@ static void hotkey(int sc, bool ctrl, bool shift)
         return;
     }
     if (sc == SDL_SCANCODE_F12) { host.screenshot(); return; }
+    if (!ctrl && sc == SDL_SCANCODE_GRAVE && smbEngine) { cycleSlowMotion(); return; }
 }
 
 #ifndef __DJGPP__
@@ -1487,15 +1537,38 @@ static void mainLoop()
             // frames mostly drops out: the APU's buffer only keeps the newest.
             bool ff = (keys[SDL_SCANCODE_TAB] && !shortcutHeld[SDL_SCANCODE_TAB]) ||
                       input.joyButtonHeld(input.player[0].joystick, ffJoyButton);
+            // Slow motion's joystick button: a press goes to the next speed
+            static bool slowJoyWas = false;
+            bool slowJoy = input.joyButtonHeld(input.player[0].joystick, slowJoyButton);
+            if (slowJoy && !slowJoyWas) cycleSlowMotion();
+            slowJoyWas = slowJoy;
             int frames = ff ? (ffSpeed > 0 ? ffSpeed : 60) : 1;
+            // Slow motion: a frame only every 2nd or 4th time round
+            bool slow = !ff && slowFactor > 1;
+            // Buttons pressed in the frames in between count for the next
+            // one the game runs, so a quick tap isn't missed
+            static bool latch1[PAD_BUTTONS], latch2[PAD_BUTTONS];
+            if (slow && slowTick++ % (unsigned)slowFactor != 0) {
+                frames = 0;
+                bool p1[PAD_BUTTONS], p2[PAD_BUTTONS];
+                input.read(0, keys, p1);
+                input.read(1, keys, p2);
+                for (int b = 0; b < PAD_BUTTONS; b++) { latch1[b] |= p1[b]; latch2[b] |= p2[b]; }
+            }
+            audioSlow = slow ? slowFactor : 1;
             uint32_t ffStart = SDL_GetTicks();
             gui.setFastForwardLabel(!ff ? "" : ffSpeed > 0 ? std::to_string(ffSpeed) + "x" : "Max");
+            gui.setSlowMotionLabel(slow ? "1/" + std::to_string(slowFactor) : "");
             for (int step = 0; step < frames; step++) {
                 if (ff && ffSpeed == 0 && step > 0 && SDL_GetTicks() - ffStart >= 14) break;
                 bool p1[PAD_BUTTONS], p2[PAD_BUTTONS];   // the NES buttons; WarpSNES: and X Y L R
                 input.nextFrame();   // turbo A/B
                 input.read(0, keys, p1);
                 input.read(1, keys, p2);
+                for (int b = 0; b < PAD_BUTTONS; b++) {
+                    p1[b] |= latch1[b]; p2[b] |= latch2[b];
+                    latch1[b] = latch2[b] = false;
+                }
                 // Just back from the rewind menu: wait for the buttons to be let go
                 if (rewindWaitRelease) {
                     bool any = false;
@@ -1521,7 +1594,7 @@ static void mainLoop()
         {
             updateZapper(false);   // menus up or paused: trigger released
         }
-        if (!smbEngine || gui.active() || halted) gui.setFastForwardLabel("");
+        if (!smbEngine || gui.active() || halted) { gui.setFastForwardLabel(""); gui.setSlowMotionLabel(""); }
         gui.setZapperMode(smbEngine && smbEngine->isZapperEnabled());
 
         gui.setPausedLabel(halted && smbEngine && !gui.active());
