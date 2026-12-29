@@ -1523,9 +1523,9 @@ class AboutDialog : public GuiDialog
 {
 public:
 #ifdef WARPSNES
-    AboutDialog(Gui& g) : GuiDialog(g, "About WarpSNES", 232, 190) {}
+    AboutDialog(Gui& g) : GuiDialog(g, "About WarpSNES", 232, 200) {}
 #else
-    AboutDialog(Gui& g) : GuiDialog(g, "About WarpNES", 232, 190) {}
+    AboutDialog(Gui& g) : GuiDialog(g, "About WarpNES", 232, 200) {}
 #endif
     void draw(uint32_t) override
     {
@@ -1558,6 +1558,7 @@ public:
 #ifndef __DJGPP__
             "F11         Full screen",
 #endif
+            "F12         Screenshot (PNG)",
             "Controls: Input menu",
             "Zapper: mouse (Input > Zapper)",
         };
@@ -1743,7 +1744,7 @@ private:
 // ---------------------------------------------------------------- menus
 enum MenuId {
     M_LOAD = 1, M_EXIT,
-    M_RESET, M_PAUSE, M_AUTORESUME, M_BGPAUSE, M_FFSPEED, M_SAVEPICK, M_LOADPICK,
+    M_RESET, M_PAUSE, M_AUTORESUME, M_BGPAUSE, M_FFSPEED, M_SAVEPICK, M_LOADPICK, M_SCREENSHOT,
     M_VIDEO, M_SCALE, M_SMOOTH, M_FILTER, M_OVERSCAN,   // (host.videoOption(id - M_SCALE))
     M_INPUT1, M_INPUT2, M_ZAPPER, M_LRREWIND,
     M_VOLUP, M_VOLDOWN, M_MUTE,
@@ -1767,6 +1768,7 @@ static const std::vector<Menu>& menus()
                     { nullptr, nullptr, 0 },
                     { "Save State...", "F5-F8", M_SAVEPICK },
                     { "Load State...", "Sh+F5-F8", M_LOADPICK },
+                    { "Screenshot", "F12", M_SCREENSHOT },
                     { nullptr, nullptr, 0 },
                     { "Game Genie...", "Ctrl+G", M_GAMEGENIE } } },
 #ifdef __DJGPP__
@@ -1799,7 +1801,7 @@ static const std::vector<Menu>& menus()
 
 static bool needsGame(int id)
 {
-    return id == M_RESET || id == M_PAUSE || id == M_SAVEPICK || id == M_LOADPICK || id == M_GAMEGENIE;
+    return id == M_RESET || id == M_PAUSE || id == M_SAVEPICK || id == M_LOADPICK || id == M_SCREENSHOT || id == M_GAMEGENIE;
 }
 
 // Right-hand column of a menu item: its key, or for the Zapper its setting
@@ -2021,6 +2023,7 @@ void Gui::runMenuItem(int menu, int item)
         case M_RESET: host.resetGame(); close(); break;
         case M_SAVEPICK: dialog.reset(new StateSlotsDialog(*this, true)); break;
         case M_LOADPICK: dialog.reset(new StateSlotsDialog(*this, false)); break;
+        case M_SCREENSHOT: close(); host.screenshot(); break;
         case M_VIDEO: dialog.reset(new VideoDialog(*this)); break;
         case M_INPUT1: dialog.reset(new InputDialog(*this, 0)); break;
         case M_INPUT2: dialog.reset(new InputDialog(*this, 1)); break;

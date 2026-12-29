@@ -8,6 +8,8 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <cctype>
+#include <ctime>
 #include <sys/stat.h>
 
 #include <SDL2/SDL.h>
@@ -34,6 +36,7 @@
 #include "SDLGui.hpp"
 #include "SDLInput.hpp"
 #include "Rewind.hpp"
+#include "PngWriter.hpp"
 #ifndef __DJGPP__
 #include "XBRZScaler.hpp"
 #endif
@@ -466,6 +469,7 @@ public:
     void resetGame() override { if (smbEngine) { LOG("Reset"); smbEngine->reset(); } }
     void saveState(int slot) override;
     bool loadState(int slot) override;
+    void screenshot() override;
     void refreshStateInfo() override;
     long long stateSavedAt(int slot) override { return slot >= 1 && slot <= 4 ? slotSavedAt[slot] : 0; }
     const uint16_t* stateThumb(int slot) override
@@ -709,6 +713,94 @@ static bool autoLoad()
     return ok;
 }
 
+// Screenshots (F12, or Game > Screenshot): the game's picture as a PNG, at
+// the size the game draws it (256x240; with Video > Overscan on, the edges
+// it crops are left out too), without the menus or the Zapper's crosshair.
+// They go in a "screenshots" folder next to the save states, named after the
+// game and the time: Super Mario Bros-20261229-104512.png. MS-DOS: in the
+// folder WARPNES was started from, as SUPE0001.PNG, SUPE0002.PNG...
+// [general] screenshot_folder: another folder.
+static std::string screenshotFolder;   // [general] screenshot_folder ("": the default)
+
+static bool fileExists(const std::string& p)
+{
+    struct stat st;
+    return stat(p.c_str(), &st) == 0;
+}
+
+static std::string screenshotPath()
+{
+    std::string game = smbEngine->getROMBaseName();
+    size_t slash = game.find_last_of("/\\");
+    if (slash != std::string::npos) game = game.substr(slash + 1);
+    std::string dir = screenshotFolder;
+#ifdef __DJGPP__
+    if (dir.empty()) dir = userDataDir();
+    else if (dir.back() != '/' && dir.back() != '\\') dir += "\\";
+    std::string stem;
+    for (char c : game) {
+        if (stem.size() >= 4) break;
+        if (isalnum((unsigned char)c)) stem += (char)toupper((unsigned char)c);
+    }
+    if (stem.empty()) stem = "SHOT";
+    for (int n = 1; n <= 9999; n++) {
+        char num[8];
+        snprintf(num, sizeof(num), "%04d", n);
+        std::string p = dir + stem + num + ".PNG";
+        if (!fileExists(p)) return p;
+    }
+    return "";
+#else
+    if (dir.empty()) dir = userDataDir() + "screenshots";
+    while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
+#ifdef _WIN32
+    _mkdir(dir.c_str());
+    dir += "\\";
+#else
+    mkdir(dir.c_str(), 0755);
+    dir += "/";
+#endif
+    for (auto& c : game)   // characters a file name can't have on Windows
+        if (strchr("<>:\"|?*", c)) c = '_';
+    char stamp[32];
+    time_t now = time(nullptr);
+    strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", localtime(&now));
+    std::string p = dir + game + "-" + stamp + ".png";
+    for (int n = 2; fileExists(p) && n < 100; n++)   // two in the same second
+        p = dir + game + "-" + stamp + "-" + std::to_string(n) + ".png";
+    return p;
+#endif
+}
+
+void FrontendHost::screenshot()
+{
+    uint32_t now = SDL_GetTicks();
+    if (!smbEngine) { gui.showToast("No game loaded", Gui::TOAST_ERROR, now); return; }
+    int x0 = cropX(), y0 = cropY(), w = visW(), h = visH();
+    std::vector<uint8_t> rgb((size_t)w * h * 3);
+    for (int y = 0; y < h; y++) {
+        const uint16_t* src = renderBuffer16 + (y0 + y) * RENDER_WIDTH + x0;
+        uint8_t* dst = &rgb[(size_t)y * w * 3];
+        for (int x = 0; x < w; x++) {
+            uint16_t c = src[x];
+            int r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
+            *dst++ = (uint8_t)((r << 3) | (r >> 2));
+            *dst++ = (uint8_t)((g << 2) | (g >> 4));
+            *dst++ = (uint8_t)((b << 3) | (b >> 2));
+        }
+    }
+    std::string path = screenshotPath();
+    if (path.empty() || !writePNG(path.c_str(), w, h, rgb.data())) {
+        printf("Couldn't save the screenshot %s\n", path.c_str());
+        LOG("Couldn't save screenshot %s", path.c_str());
+        gui.showToast("Couldn't save the screenshot", Gui::TOAST_ERROR, now);
+        return;
+    }
+    printf("Screenshot saved: %s\n", path.c_str());
+    LOG("Screenshot: %s", path.c_str());
+    gui.showToast("Screenshot saved", Gui::TOAST_SAVE, now);
+}
+
 // Rewind: the menu (L1), and back about five seconds (R1)
 void FrontendHost::rewindTo(size_t i)
 {
@@ -800,6 +892,7 @@ static bool initialize()
     soundMuted = settings.getInt("sound", "mute", 0) != 0;
     autoResumeOn = settings.getInt("general", "auto_resume", 1) != 0;
     pauseInBackgroundOn = settings.getInt("general", "pause_in_background", 1) != 0;
+    screenshotFolder = settings.getString("general", "screenshot_folder", "");
 #ifdef WARPSNES
     lrRewindMs = std::max(0, std::min(10000, settings.getInt("input", "lr_rewind_ms", 1000)));
 #endif
@@ -1089,6 +1182,7 @@ static void hotkey(int sc, bool ctrl, bool shift)
         if (shift) host.loadState(slot); else host.saveState(slot);
         return;
     }
+    if (sc == SDL_SCANCODE_F12) { host.screenshot(); return; }
 }
 
 #ifndef __DJGPP__

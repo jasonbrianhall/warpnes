@@ -20,6 +20,7 @@ The primary frontend is **SDL2** (Linux, Windows, and an MS-DOS port via SDL3). 
 - Keyboard + joystick/gamepad; DOS SDL build also supports Gravis GamePad Pro (GrIP)
 - xBRZ scaling (SDL/GTK)
 - Overscan correction: Video > Overscan crops the edges a TV hid and stretches the rest back to the 256x240 shape (Off, Top/bottom = 8 lines off the top and bottom, All edges = also 8 columns off each side), NES and SNES, in the Linux, Windows and MS-DOS SDL builds
+- Screenshots: F12 saves the game's picture as a PNG (SDL builds, NES and SNES)
 - Volume / mute independent of system volume
 - In-game SDL menus (Game, Video, Sound, Input, Help)
 
@@ -66,6 +67,7 @@ Joystick support is available on the SDL builds. Turbo rates (30 / 15 / 10 / 7.5
 | Ctrl+= / Ctrl+-  | Volume up / down                                    |
 | Ctrl+M           | Mute                                                |
 | F11              | Fullscreen (Linux, Windows; in the menus too)       |
+| F12              | Screenshot (PNG; also Game → Screenshot)            |
 | Alt+X            | Quit                                                |
 
 Quitting normally saves progress so the game resumes next time. Turn this off with **Game → Resume at Start**, or use Ctrl+R to start over.
@@ -73,6 +75,8 @@ Quitting normally saves progress so the game resumes next time. Turn this off wi
 On Linux and Windows the game pauses while its window is in the background (another window has the focus) and carries on when you come back. Turn this off with **Game → Pause in Background**.
 
 The mouse cursor hides during play and reappears when you move the mouse.
+
+Screenshots (F12) are the game's picture as a PNG, at the size the game draws it (256×240; with Video → Overscan on, without the cropped edges), without the menus. They go in a `screenshots` folder next to the save states (`~/.config/warpnes/screenshots` on Linux, `%APPDATA%\WarpNES\screenshots` on Windows), named after the game and the time, such as `Super Mario Bros-20261229-104512.png`. On MS-DOS they go in the folder WarpNES was started from, as `SUPE0001.PNG`, `SUPE0002.PNG` and so on. To use another folder, set `screenshot_folder` under `[general]` in `warpnes.ini` (`warpsnes.ini` for WarpSNES).
 
 ## Building
 

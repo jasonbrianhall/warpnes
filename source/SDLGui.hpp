@@ -54,6 +54,8 @@ public:
     virtual bool pauseInBackground() { return false; }
     virtual void setPauseInBackground(bool) {}
     virtual bool loadState(int slot) = 0;
+    // Save the game's picture as a PNG (F12)
+    virtual void screenshot() {}
     // Save/load state pickers: slot s (1-4) saved at (seconds since 1970,
     // 0 = empty) and its picture (128x120 RGB565, or null); read again when
     // a picker opens. useStateSlot: the slot picked.
