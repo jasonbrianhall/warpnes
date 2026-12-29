@@ -21,6 +21,7 @@ The primary frontend is **SDL2** (Linux, Windows, and an MS-DOS port via SDL3). 
 - Turbo A/B (configurable rate per player)
 - Keyboard + joystick/gamepad; DOS SDL build also supports Gravis GamePad Pro (GrIP)
 - xBRZ scaling (SDL/GTK)
+- Scanlines and CRT looks (Video > Filter in the Linux and Windows SDL builds): dark lines between the picture's lines, and for CRT also the red, green and blue stripes of an aperture-grille screen, at 2x zoom and up; cheap: a table look-up per picture pixel, and one more texture the graphics card draws over the picture
 - Overscan correction: Video > Overscan crops the edges a TV hid and stretches the rest back to the 256x240 shape (Off, Top/bottom = 8 lines off the top and bottom, All edges = also 8 columns off each side), NES and SNES, in the Linux, Windows and MS-DOS SDL builds
 - Screenshots: F12 saves the game's picture as a PNG (SDL builds, NES and SNES)
 - Volume / mute independent of system volume

@@ -39,6 +39,7 @@
 #include "PngWriter.hpp"
 #ifndef __DJGPP__
 #include "XBRZScaler.hpp"
+#include "CrtMask.hpp"
 #endif
 
 // Settings of this front end (display mode, controls, game folder). Kept
@@ -320,18 +321,25 @@ static void applyWindowMode()
 // the (resizable) window. The menus are drawn on top, unfiltered and sharp.
 enum { SCALE_FIT, SCALE_INTEGER, SCALE_STRETCH, SCALE_COUNT };
 enum { SMOOTH_NEAREST, SMOOTH_SHARP, SMOOTH_LINEAR, SMOOTH_COUNT };
-enum { FILTER_NONE, FILTER_XBRZ2, FILTER_XBRZ3, FILTER_XBRZ4, FILTER_COUNT };
+enum { FILTER_NONE, FILTER_XBRZ2, FILTER_XBRZ3, FILTER_XBRZ4, FILTER_SCANLINES, FILTER_CRT, FILTER_COUNT };
 static const char* const scaleNames[] = { "Fit", "Integer", "Stretch" };
 static const char* const smoothNames[] = { "Nearest", "Sharp bilinear", "Bilinear" };
-static const char* const filterNames[] = { "None", "xBRZ 2x", "xBRZ 3x", "xBRZ 4x" };
+static const char* const filterNames[] = { "None", "xBRZ 2x", "xBRZ 3x", "xBRZ 4x", "Scanlines", "CRT" };
 static int scaleMode = SCALE_FIT;
 static int smoothing = SMOOTH_SHARP;
 static int filterMode = FILTER_NONE;
+// xBRZ's scale (texture pixels per picture pixel), 1 for the other filters
+static int xbrzFactor() { return filterMode >= FILTER_XBRZ2 && filterMode <= FILTER_XBRZ4 ? filterMode + 1 : 1; }
 
 static SDL_Texture* overlayTex = nullptr;    // GUI and crosshair, with transparency
 static SDL_Texture* prescaleTex = nullptr;   // sharp bilinear: whole-number nearest prescale
 static int textureW = 0, textureH = 0, prescaleW = 0, prescaleH = 0;
 static std::vector<uint32_t> filterBuffer;
+// Scanlines and CRT (see CrtMask.hpp): the mask, and what it was made for
+static SDL_Texture* crtMaskTex = nullptr;
+static int crtMaskW = 0, crtMaskH = 0;
+static int crtMaskFor[5] = { -1, -1, -1, -1, -1 };   // w, h, lines, nearest, look
+static std::vector<uint32_t> crtMaskBuffer;
 // The GUI layer is drawn overlayScale times larger than the picture, to
 // about the picture's size on the screen, so its text (DejaVu Sans Mono,
 // a TrueType font) is rendered at that size instead of being blown up
@@ -1135,6 +1143,7 @@ static void shutdown()
     SDL_DestroyTexture(scanlineTexture);
     if (overlayTex) SDL_DestroyTexture(overlayTex);
     if (prescaleTex) SDL_DestroyTexture(prescaleTex);
+    if (crtMaskTex) SDL_DestroyTexture(crtMaskTex);
     SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);
 #endif
@@ -1142,6 +1151,26 @@ static void shutdown()
 
     SDL_Quit();
 }
+
+#ifndef __DJGPP__
+// Video > Filter "Scanlines" and "CRT": the mask over the picture just
+// drawn into dst (see CrtMask.hpp)
+static void drawCrtMask(crt::Look look, const SDL_Rect& dst, bool lost)
+{
+    int key[5] = { dst.w, dst.h, visH(), smoothing == SMOOTH_NEAREST, (int)look };
+    bool remake = lost || !crtMaskTex || memcmp(key, crtMaskFor, sizeof(key)) != 0;
+    if (remake) {
+        int mw, mh;
+        crt::mask(crtMaskBuffer, &mw, &mh, dst.w, dst.h, visH(), key[3] != 0, look);
+        if (!sizeTexture(crtMaskTex, crtMaskW, crtMaskH, mw, mh, SDL_TEXTUREACCESS_STATIC)) return;
+        SDL_UpdateTexture(crtMaskTex, NULL, crtMaskBuffer.data(), mw * (int)sizeof(uint32_t));
+        memcpy(crtMaskFor, key, sizeof(key));
+    }
+    SDL_SetTextureBlendMode(crtMaskTex, SDL_BLENDMODE_MOD);
+    SDL_SetTextureScaleMode(crtMaskTex, SDL_ScaleModeNearest);
+    SDL_RenderCopy(renderer, crtMaskTex, NULL, &dst);
+}
+#endif
 
 // Put a 256x240 RGB565 picture on the screen (Video > Overscan: less its
 // edges, stretched back to 256x240)
@@ -1155,25 +1184,33 @@ static void present(const uint16_t* frame, const uint16_t* overlay = nullptr)
     SDL_GetRendererOutputSize(renderer, &outW, &outH);
     SDL_Rect dst = pictureRect(outW, outH);
 
-    // The game picture, through the filter (xBRZ 2x-4x) if one is chosen.
-    // Converted and uploaded only when it changed (paused, in the menus
-    // and dialogs it stays the same)
+    // The game picture, through xBRZ (2x-4x) if it is the filter chosen, or
+    // brightened for Scanlines and CRT when the picture is big enough for
+    // them. Converted and uploaded only when it changed (paused, in the
+    // menus and dialogs it stays the same)
     static uint16_t shownFrame[RENDER_WIDTH * RENDER_HEIGHT];
     static int shownFilter = -1;
-    int f = filterMode == FILTER_NONE ? 1 : filterMode + 1;
+    int f = xbrzFactor();
+    bool crtOn = (filterMode == FILTER_SCANLINES || filterMode == FILTER_CRT) && crt::fits(dst.h, visH());
+    crt::Look look = filterMode == FILTER_CRT ? crt::CRT : crt::SCANLINES;
+    int filterKey = crtOn ? 100 + filterMode : f;
     int tw = RENDER_WIDTH * f, th = RENDER_HEIGHT * f;
     bool newTexture = !texture || textureW != tw || textureH != th;
     if (!sizeTexture(texture, textureW, textureH, tw, th, SDL_TEXTUREACCESS_STREAMING)) return;
     bool lost = texturesLost;
     texturesLost = false;
-    if (lost || newTexture || shownFilter != filterMode || memcmp(shownFrame, frame, sizeof(shownFrame)) != 0) {
+    if (lost || newTexture || shownFilter != filterKey || memcmp(shownFrame, frame, sizeof(shownFrame)) != 0) {
         memcpy(shownFrame, frame, sizeof(shownFrame));
-        shownFilter = filterMode;
+        shownFilter = filterKey;
         convertRGB565ToARGB8888(frame, renderBuffer, RENDER_WIDTH, RENDER_HEIGHT);
         const uint32_t* pixels = renderBuffer;
         if (f > 1) {
             filterBuffer.resize((size_t)tw * th);
             xbrzStyleScale(f, renderBuffer, filterBuffer.data(), RENDER_WIDTH, RENDER_HEIGHT);
+            pixels = filterBuffer.data();
+        } else if (crtOn) {
+            filterBuffer.resize((size_t)tw * th);
+            crt::brighten(renderBuffer, filterBuffer.data(), filterBuffer.size(), look);
             pixels = filterBuffer.data();
         }
         SDL_UpdateTexture(texture, NULL, pixels, tw * (int)sizeof(uint32_t));
@@ -1208,6 +1245,7 @@ static void present(const uint16_t* frame, const uint16_t* overlay = nullptr)
     SDL_Rect shown = { cropX() * f * sk, cropY() * f * sk, sw * sk, sh * sk };
     SDL_SetTextureScaleMode(src, filterHow);
     SDL_RenderCopy(renderer, src, &shown, &dst);
+    if (crtOn) drawCrtMask(look, dst, lost);
 
     // Menus, pointer and crosshair over it, sharp: the layer is drawn at
     // overlayScale, near the picture's size on the screen
