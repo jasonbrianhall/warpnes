@@ -46,6 +46,18 @@ public:
 
     SNESPad& getController1() { return pad1; }
     SNESPad& getController2() { return pad2; }
+    // The Super Multitap in port 2, for 4-player games: players 3 and 4
+    // (pad 2 goes through its first port; see SNESBus)
+    void setMultitap(bool on) { bus.setMultitap(on); }
+    bool isMultitap() const { return bus.multitapOn(); }
+    SNESPad& getController3() { return bus.multitapPad(0); }
+    SNESPad& getController4() { return bus.multitapPad(1); }
+    // Auto: the game is one known to take four players (its file name or
+    // header title)
+    bool romWantsMultitap(const std::string& path) const
+    {
+        return snesMultitapGame(path.substr(path.find_last_of("/\\") + 1)) || snesMultitapGame(cart.title());
+    }
 
     // Save states (same file names and places as WarpNES)
     void saveState(const std::string& filename);

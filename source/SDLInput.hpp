@@ -35,13 +35,9 @@ enum { PAD_X = 12, PAD_Y = 13, PAD_L = 14, PAD_R = 15, INPUT_BINDINGS = 16, PAD_
 enum { INPUT_BINDINGS = 12, PAD_BUTTONS = NES_BUTTONS };
 #endif
 enum { TURBO_RATE_MIN = 1, TURBO_RATE_MAX = 4 };
-// Players with their own controls: the NES build has 4 (players 3 and 4
-// play through the Four Score), WarpSNES 2
-#ifdef WARPSNES
-enum { INPUT_PLAYERS = 2 };
-#else
+// Players with their own controls: 4 (players 3 and 4 play through the
+// Four Score on the NES, the Super Multitap on the SNES)
 enum { INPUT_PLAYERS = 4 };
-#endif
 
 struct PlayerInput
 {

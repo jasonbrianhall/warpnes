@@ -207,6 +207,8 @@ static bool zapperWanted()
 // Four Score (players 3 and 4): 0 auto, 1 on, 2 off (warpnes.ini [input]
 // four_score). Auto turns it on for games known to use it: by the NES 2.0
 // header, or by file name (nesdev wiki's list of Four Score games).
+// WarpSNES: the Super Multitap the same way (warpsnes.ini [input] multitap;
+// Auto: by file name or header title, WarpSNES::romWantsMultitap).
 static int fourScoreSetting = 0;
 static bool fourScoreGame = false;
 
@@ -229,6 +231,12 @@ static bool isFourScoreGame(const std::string& path)
         if (n.find(k) != std::string::npos) return true;
     return false;
 }
+
+#ifdef WARPSNES
+static const char* const FOUR_PLAYER_KEY = "multitap";
+#else
+static const char* const FOUR_PLAYER_KEY = "four_score";
+#endif
 
 static bool fourScoreWanted()
 {
@@ -499,7 +507,10 @@ public:
         paused = false;
         zapperLightGunGame = isLightGunGame(path);
         engine->enableZapper(zapperWanted());
-#ifndef WARPSNES
+#ifdef WARPSNES
+        fourScoreGame = engine->romWantsMultitap(path);
+        engine->setMultitap(fourScoreWanted());
+#else
         fourScoreGame = engine->romWantsFourScore() || isFourScoreGame(path);
         engine->setFourScore(fourScoreWanted());
 #endif
@@ -658,17 +669,19 @@ public:
     }
     bool zapperActive() override { return smbEngine && zapperWanted(); }
 
-#ifndef WARPSNES
     int fourScoreSetting() override { return ::fourScoreSetting; }
     void setFourScoreSetting(int v) override
     {
         ::fourScoreSetting = v;
-        settings.setInt("input", "four_score", v);
+        settings.setInt("input", FOUR_PLAYER_KEY, v);
         saveSettings();
+#ifdef WARPSNES
+        if (smbEngine) smbEngine->setMultitap(fourScoreWanted());
+#else
         if (smbEngine) smbEngine->setFourScore(fourScoreWanted());
+#endif
     }
     bool fourScoreActive() override { return smbEngine && fourScoreWanted(); }
-#endif
 
     int volume() override { return volumePercent; }
     void setVolume(int v) override
@@ -1048,7 +1061,7 @@ static bool initialize()
     }
     zapperSetting = settings.getInt("input", "zapper", 0);
     if (zapperSetting < 0 || zapperSetting > 2) zapperSetting = 0;
-    fourScoreSetting = settings.getInt("input", "four_score", 0);
+    fourScoreSetting = settings.getInt("input", FOUR_PLAYER_KEY, 0);
     if (fourScoreSetting < 0 || fourScoreSetting > 2) fourScoreSetting = 0;
     overscanMode = settings.getInt("video", "overscan", OVERSCAN_OFF);
     if (overscanMode < 0 || overscanMode >= OVERSCAN_COUNT) overscanMode = OVERSCAN_OFF;
@@ -1722,8 +1735,8 @@ static void mainLoop()
             gui.setSlowMotionLabel(slow ? "1/" + std::to_string(slowFactor) : "");
             for (int step = 0; step < frames; step++) {
                 if (ff && ffSpeed == 0 && step > 0 && SDL_GetTicks() - ffStart >= 14) break;
-                // the NES buttons; WarpSNES: and X Y L R. Players 3 and 4
-                // (the NES build): the Four Score's pads.
+                // the NES buttons; WarpSNES: and X Y L R. Players 3 and 4:
+                // the Four Score's pads (WarpSNES: the Multitap's).
                 bool pads[INPUT_PLAYERS][PAD_BUTTONS];
                 bool (&p1)[PAD_BUTTONS] = pads[0];
                 bool (&p2)[PAD_BUTTONS] = pads[1];
@@ -1750,7 +1763,15 @@ static void mainLoop()
                     c1.setButtonState(PLAYER_1, (ControllerButton)b, p1[b]);
                     c2.setButtonState(PLAYER_2, (ControllerButton)b, p2[b]);
                 }
-#ifndef WARPSNES
+#ifdef WARPSNES
+                // Players 3 and 4: the Multitap's pads (read only when it's on)
+                auto& c3 = smbEngine->getController3();
+                auto& c4 = smbEngine->getController4();
+                for (int b = 0; b < PAD_BUTTONS; b++) {
+                    c3.setButtonState(PLAYER_1, (ControllerButton)b, pads[2][b]);
+                    c4.setButtonState(PLAYER_1, (ControllerButton)b, pads[3][b]);
+                }
+#else
                 for (int p = 2; p < INPUT_PLAYERS; p++) {
                     uint8_t bits = 0;
                     for (int b = 0; b < NES_BUTTONS; b++) if (pads[p][b]) bits |= 1 << b;

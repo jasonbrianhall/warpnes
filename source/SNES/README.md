@@ -147,6 +147,10 @@ Controls: the SNES build's Input menu has the twelve pad buttons on its
 first page (X, Y, L and R as well as the NES ones) and turbo and rewind on
 the second ("More..."). A SNES-style USB pad gets B 0, A 1, Y 2, X 3, L 4,
 R 5, Select 8, Start 9 by default; rewind is on Backspace and Backslash.
+Players 3 and 4 play through the Super Multitap in port 2 (SNESBus: WRIO
+bit 7 picks pads 2+3 or 4+5 on the port's two data lines, the auto-read
+fills JOY2/JOY4 from them, and with the latch held line 2 reads 1, which is
+how games find it); it's off unless the Input menu turns it on.
 
 tools/snes-run runs a ROM without the front end: it saves screenshots and
 frame hashes, and can hold buttons (snes-run game.sfc -f 600 -s 600 a.png

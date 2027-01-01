@@ -1796,12 +1796,12 @@ static const std::vector<Menu>& menus()
                      { nullptr, nullptr, 0 },
                      { "Mute", "Ctrl+M", M_MUTE } } },
         { "Input", { { "Player 1...", "", M_INPUT1 }, { "Player 2...", "", M_INPUT2 },
-#ifndef WARPSNES
                      { "Player 3...", "", M_INPUT3 }, { "Player 4...", "", M_INPUT4 },
-#endif
                      { nullptr, nullptr, 0 },
                      { "Zapper (mouse)", "", M_ZAPPER },
-#ifndef WARPSNES
+#ifdef WARPSNES
+                     { "Multitap (4 players)", "", M_FOURSCORE },
+#else
                      { "Four Score (4 players)", "", M_FOURSCORE },
 #endif
 #ifdef WARPSNES

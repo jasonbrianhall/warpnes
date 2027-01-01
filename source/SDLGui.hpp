@@ -102,7 +102,8 @@ public:
     virtual void setZapperSetting(int) {}
     virtual bool zapperActive() { return false; }
 
-    // Four Score (players 3 and 4): 0 = auto (games known to use it),
+    // Four Score (players 3 and 4; WarpSNES: the Super Multitap): 0 = auto
+    // (games known to use it),
     // 1 = on, 2 = off; fourScoreActive: in use for the game that is loaded
     virtual int fourScoreSetting() { return 0; }
     virtual void setFourScoreSetting(int) {}

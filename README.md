@@ -18,6 +18,7 @@ The primary frontend is **SDL2** (Linux, Windows, and an MS-DOS port via SDL3). 
 - Game Genie codes
 - Zapper support (mouse as light gun; Auto/On/Off in Input menu)
 - Four Score (4 players) for games like Gauntlet II and Super Spike V'Ball (Auto/On/Off in Input menu)
+- WarpSNES: the Super Multitap (4 players) for games like Super Tetris 3 and Super Bomberman (Auto/On/Off in Input menu)
 - Turbo A/B (configurable rate per player)
 - Keyboard + joystick/gamepad; DOS SDL build also supports Gravis GamePad Pro (GrIP)
 - xBRZ scaling (SDL/GTK)
@@ -177,6 +178,14 @@ or Docker for MS-DOS). `make help` lists every target.
 # Windows: WarpSNES.exe game.sfc (MSVC) or warpsnes-sdl.exe game.sfc (MinGW)
 # DOS:     WARPSNES.EXE GAME.SFC
 ```
+
+**Four players** (the Super Multitap): players 3 and 4 play on the third
+and fourth joystick, with no keys unless you give them some under
+**Input → Player 3/4**. They reach the game while **Input → Multitap** is on:
+Auto turns it on for games known to take four players, by the file name or
+the ROM's own title (Super Tetris 3, Super Bomberman, Secret of Mana, NBA Jam
+and so on; `[input] multitap` in warpsnes.ini), or it can be On or Off. Pad 2
+goes through the Multitap's first port, so two-player games are the same.
 
 **Statistics** (F10, or Help → Statistics): where each frame's time goes, in
 milliseconds and percent, updated every second in the top left corner: the
