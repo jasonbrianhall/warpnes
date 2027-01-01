@@ -48,6 +48,10 @@ public:
     virtual void setFastForwardSpeed(int) {}
     // Slow motion (`): 1 (off), 2 (half speed) or 4 (quarter); cycle: the next one
     virtual int slowMotion() { return 1; }
+    // Frame skip (WarpSNES): -1 Auto (only while the game can't keep up),
+    // 0 Off, 1-3 frames skipped after each one drawn
+    virtual int frameSkip() { return 0; }
+    virtual void setFrameSkip(int) {}
     virtual void cycleSlowMotion() {}
     virtual bool autoResume() { return false; }
     virtual void setAutoResume(bool) {}

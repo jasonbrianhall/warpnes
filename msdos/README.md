@@ -23,7 +23,9 @@ HDPMI32 loaded, that one is used instead.
 Requirements:
 
   * 486DX or better; realistically a fast Pentium (the emulator is not light).
-    In DOSBox, `cycles=max`.
+    In DOSBox, `cycles=max`. WarpSNES skips drawing frames while it's behind
+    (Video > Frame Skip, Auto on DOS), so the game keeps its speed on a
+    machine that can't draw every frame.
   * 16 MB of RAM or more. Rewind keeps as many snapshots as the free
     memory holds (a WarpSNES one is about 260 KB), so more RAM, such as
     `memsize=32` in DOSBox, gives a longer rewind.

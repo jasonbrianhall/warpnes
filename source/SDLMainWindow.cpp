@@ -116,6 +116,37 @@ static int lrRewindMs = 1000;
 // snesstat.txt in the settings folder
 static bool statsOn = false;
 static void toggleStats();
+// Frame skip (Video > Frame Skip, [video] frame_skip): -1 Auto, 0 Off, 1-3.
+// A skipped frame runs the same (the game, the sound, the timing); only its
+// picture isn't drawn or shown. Auto skips while the game is behind time, up
+// to 4 frames in a row; 1-3 skip that many after each frame drawn. Auto on
+// MS-DOS, Off elsewhere. Drawing is most of a SNES frame's work, so a machine
+// (or DOSBox) that can't keep up plays at full speed with fewer frames shown
+// instead of slowing down.
+#ifdef __DJGPP__
+static int frameSkipSetting = -1;
+#else
+static int frameSkipSetting = 0;
+#endif
+static int framesSkipped = 0;            // in a row, the frame just run included
+static bool skipNextFrame = false;       // the next frame the game runs isn't drawn
+
+// After each turn of the main loop: whether the next frame is drawn. Only
+// while the game runs at its own speed (not in the menus, paused, in fast
+// forward or slow motion); ran: a frame ran this turn (slow motion's turns in
+// between run none); behind: the loop is past the time the next frame is due
+static void chooseFrameSkip(bool allowed, bool ran, bool behind)
+{
+    if (!allowed || frameSkipSetting == 0) {
+        skipNextFrame = false;
+        framesSkipped = 0;
+        return;
+    }
+    if (!ran) return;
+    bool skip = frameSkipSetting < 0 ? behind && framesSkipped < 4 : framesSkipped < frameSkipSetting;
+    framesSkipped = skip ? framesSkipped + 1 : 0;
+    skipNextFrame = skip;
+}
 #endif
 
 // Zapper (light gun, port 2), aimed with the mouse
@@ -599,6 +630,13 @@ public:
 #ifdef WARPSNES
     int statsShown() override { return statsOn ? 1 : 0; }
     void toggleStats() override { ::toggleStats(); }
+    int frameSkip() override { return frameSkipSetting; }
+    void setFrameSkip(int v) override
+    {
+        frameSkipSetting = v;
+        settings.setInt("video", "frame_skip", v);
+        saveSettings();
+    }
     bool lrRewind() override { return lrRewindMs > 0; }
     void setLrRewind(bool on) override
     {
@@ -1072,6 +1110,8 @@ static bool initialize()
     screenshotFolder = settings.getString("general", "screenshot_folder", "");
 #ifdef WARPSNES
     lrRewindMs = std::max(0, std::min(10000, settings.getInt("input", "lr_rewind_ms", 1000)));
+    frameSkipSetting = settings.getInt("video", "frame_skip", frameSkipSetting);
+    if (frameSkipSetting < -1 || frameSkipSetting > 3) frameSkipSetting = -1;
 #endif
     ffSpeed = settings.getInt("general", "fast_forward_speed", 3);
     if (ffSpeed != 0 && (ffSpeed < 2 || ffSpeed > 4)) ffSpeed = 3;
@@ -1688,6 +1728,10 @@ static void mainLoop()
         if (!running) break;
         bool halted = paused || backgroundPaused();
         bool gameRan = false;
+#ifdef WARPSNES
+        bool mayFrameSkip = false;       // the game runs at its own speed this turn
+        bool frameNotDrawn = false;      // the frame run this turn was skipped
+#endif
 
         // No game: the game browser stays up
         if (!smbEngine && !gui.active()) gui.openGameBrowser();
@@ -1730,6 +1774,9 @@ static void mainLoop()
                 }
             }
             audioSlow = slow ? slowFactor : 1;
+#ifdef WARPSNES
+            mayFrameSkip = !ff && !slow;
+#endif
             uint32_t ffStart = SDL_GetTicks();
             gui.setFastForwardLabel(!ff ? "" : ffSpeed > 0 ? std::to_string(ffSpeed) + "x" : "Max");
             gui.setSlowMotionLabel(slow ? "1/" + std::to_string(slowFactor) : "");
@@ -1780,8 +1827,15 @@ static void mainLoop()
 #endif
                 updateZapper(true);
                 gameRan = true;
+#ifdef WARPSNES
+                frameNotDrawn = mayFrameSkip && skipNextFrame;
+                smbEngine->setSkipDraw(frameNotDrawn);
+                smbEngine->update();
+                if (!frameNotDrawn) smbEngine->render16(renderBuffer16);
+#else
                 smbEngine->update();
                 smbEngine->render16(renderBuffer16);
+#endif
                 rewindHistory.frameDone(*smbEngine, renderBuffer16);
             }
         }
@@ -1808,6 +1862,11 @@ static void mainLoop()
         if (redraw) lastDrawn = now;
 #else
         bool redraw = true;
+#endif
+#ifdef WARPSNES
+        // Frame skip: the picture hasn't changed, so it isn't shown again
+        // (the menus stop the game, so they never wait on this)
+        if (frameNotDrawn && !gui.active()) redraw = false;
 #endif
         if (!redraw) { /* nothing new to show */ }
         else if (gui.visible(now))
@@ -1881,10 +1940,24 @@ static void mainLoop()
         }
         else
         {
-            frame = 0;
-            progStartTime = nowTicks;
+#ifdef WARPSNES
+            // Frame skip on: a little behind, the skipped frames catch the
+            // time up; it's only given up when more than 5 frames behind
+            bool catchUp = frameSkipSetting != 0 && mayFrameSkip &&
+                           delay >= -5 * MS_PER_SEC / Configuration::getFrameRate();
+#else
+            bool catchUp = false;
+#endif
+            if (!catchUp)
+            {
+                frame = 0;
+                progStartTime = nowTicks;
+            }
         }
         frame++;
+#ifdef WARPSNES
+        chooseFrameSkip(mayFrameSkip && smbEngine && !gui.active() && !halted, gameRan, delay < 0);
+#endif
     }
 }
 

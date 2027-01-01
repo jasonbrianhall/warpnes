@@ -19,6 +19,7 @@ The primary frontend is **SDL2** (Linux, Windows, and an MS-DOS port via SDL3). 
 - Zapper support (mouse as light gun; Auto/On/Off in Input menu)
 - Four Score (4 players) for games like Gauntlet II and Super Spike V'Ball (Auto/On/Off in Input menu)
 - WarpSNES: the Super Multitap (4 players) for games like Super Tetris 3 and Super Bomberman (Auto/On/Off in Input menu)
+- WarpSNES: frame skip (Video → Frame Skip: Auto, 1, 2, 3 or Off; Auto on MS-DOS), so a slow machine or DOSBox keeps the game at full speed
 - Turbo A/B (configurable rate per player)
 - Keyboard + joystick/gamepad; DOS SDL build also supports Gravis GamePad Pro (GrIP)
 - xBRZ scaling (SDL/GTK)
@@ -186,6 +187,14 @@ Auto turns it on for games known to take four players, by the file name or
 the ROM's own title (Super Tetris 3, Super Bomberman, Secret of Mana, NBA Jam
 and so on; `[input] multitap` in warpsnes.ini), or it can be On or Off. Pad 2
 goes through the Multitap's first port, so two-player games are the same.
+
+**Frame skip** (Video → Frame Skip, `[video] frame_skip` in warpsnes.ini):
+Auto skips drawing frames while the game is behind time, up to 4 in a row,
+so the game keeps its speed and shows fewer frames instead of slowing down;
+1, 2 or 3 skip that many after each frame drawn; Off draws them all. A
+skipped frame plays the same (the game, the sound and the timing all run);
+only its picture isn't drawn or shown. It's Auto on MS-DOS and Off
+elsewhere; fast forward and slow motion draw every frame they show.
 
 **Statistics** (F10, or Help → Statistics): where each frame's time goes, in
 milliseconds and percent, updated every second in the top left corner: the

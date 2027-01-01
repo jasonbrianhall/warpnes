@@ -39,6 +39,11 @@ public:
     void reset();
     void update();                       // one frame
     void render16(uint16_t* buffer);     // SCREEN_W x SCREEN_H, RGB565
+    // Frame skipping: the frames run while it's on aren't drawn (the picture
+    // stays the last one drawn); the game, the sound and the timing run the
+    // same, and the PPU still works out what the game can read of drawing
+    void setSkipDraw(bool on) { ppu.setSkipDraw(on); }
+    bool skippingDraw() const { return ppu.skippingDraw(); }
 
     void audioCallback(uint8_t* stream, int length);
     // What the front end opened: rate, and 16-bit stereo or 8-bit mono

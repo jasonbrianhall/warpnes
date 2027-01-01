@@ -1755,7 +1755,7 @@ enum MenuId {
     M_INPUT1, M_INPUT2, M_INPUT3, M_INPUT4, M_ZAPPER, M_FOURSCORE, M_LRREWIND,
     M_VOLUP, M_VOLDOWN, M_MUTE,
     M_GAMEGENIE,
-    M_STATS,
+    M_STATS, M_FRAMESKIP,
     M_ABOUT
 };
 
@@ -1782,14 +1782,22 @@ static const std::vector<Menu>& menus()
 #ifdef __DJGPP__
         { "Video", { { "Display Mode...", "", M_VIDEO },
                      { nullptr, nullptr, 0 },
-                     { "Overscan", "", M_OVERSCAN } } },
+                     { "Overscan", "", M_OVERSCAN },
+#ifdef WARPSNES
+                     { "Frame Skip", "", M_FRAMESKIP },
+#endif
+                   } },
 #else
         { "Video", { { "Display Mode...", "", M_VIDEO },
                      { nullptr, nullptr, 0 },
                      { "Scaling", "", M_SCALE },
                      { "Overscan", "", M_OVERSCAN },
                      { "Smoothing", "", M_SMOOTH },
-                     { "Filter", "", M_FILTER } } },
+                     { "Filter", "", M_FILTER },
+#ifdef WARPSNES
+                     { "Frame Skip", "", M_FRAMESKIP },
+#endif
+                   } },
 #endif
         { "Sound", { { "Volume Up", "Ctrl+=", M_VOLUP },
                      { "Volume Down", "Ctrl+-", M_VOLDOWN },
@@ -1845,6 +1853,14 @@ static const char* itemKeys(const MenuItem& it, GuiHost& host)
         return v == 2 ? "1/2" : v == 4 ? "1/4" : "Off";
     }
     if (it.id == M_STATS) return host.statsShown() > 0 ? "On" : "Off";
+    if (it.id == M_FRAMESKIP) {
+        static char fs[12];
+        int v = host.frameSkip();
+        if (v < 0) return "Auto";
+        if (v == 0) return "Off";
+        snprintf(fs, sizeof(fs), "%d", v);
+        return fs;
+    }
     if (it.id == M_FFSPEED) {
         static char ff[16];
         int v = host.fastForwardSpeed();
@@ -2097,6 +2113,14 @@ void Gui::runMenuItem(int menu, int item)
             openMenu = menu;
             hotItem = item;
             break;
+        case M_FRAMESKIP: {
+            // Off -> Auto -> 1 -> 2 -> 3 -> Off; the menu stays open to show it
+            int v = host.frameSkip();
+            host.setFrameSkip(v == 0 ? -1 : (v < 0 ? 1 : (v >= 3 ? 0 : v + 1)));
+            openMenu = menu;
+            hotItem = item;
+            break;
+        }
         case M_STATS:
             host.toggleStats();
             openMenu = menu;
